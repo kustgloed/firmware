@@ -41,6 +41,9 @@
 			button.tile { width: 100%; text-align: left; font: inherit; font-size: 16px; border-radius: 16px; background: #12264180; border: 1px solid #24406a; padding: 16px; }
 			.msg { font-size: 13px; color: #8ea3bd; margin-top: 4px; min-height: 1.2em; }
 			.hide { display: none; }
+			footer { text-align: center; font-size: 13px; color: #8ea3bd; padding: 0 16px 24px; }
+			/* Hidden until one of the two screens is shown. */
+			.hide ~ .hide ~ footer { display: none; }
 			@keyframes fi { from { opacity: 0; } to { opacity: 1; } }
 		</style>
 	</head>
@@ -72,6 +75,8 @@
 			<button type="button" class="card tile" id="test"><b id="testT"></b><span data-t="testS"></span><div class="msg" id="testM"></div></button>
 			<div class="card tile"><b data-t="wifiT"></b><span data-t="wifiS"></span></div>
 		</div>
+
+		<footer>© 2026 Kustgloed™</footer>
 
 		<script>
 			const T = {

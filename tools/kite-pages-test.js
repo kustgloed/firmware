@@ -161,6 +161,10 @@ describe('welcome page', () => {
   it('keeps the language buttons above the animated page content', () => {
     assert.match(html, /\.lang \{[^}]*z-index: 1;/);
   });
+
+  it('shows the brand notice below both screens', () => {
+    assert.match(html, /<footer>© 2026 Kustgloed™<\/footer>\s*<script>/);
+  });
 });
 
 describe('update page', () => {
