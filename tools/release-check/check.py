@@ -19,11 +19,11 @@ OUTPUT = Path("/out")
 VENV = Path("/work/venv")
 CORE = Path("/opt/platformio")
 PROFILES = {
-    "kite": "ESP8266",
     "kite_s3": "ESP32-S3_16MB_opi",
     "kite_c3": "ESP32-C3",
     "esp32dev": "ESP32",
 }
+PUBLISHED = ("kite_c3",)
 PREFIX_FLAGS = [
     f"-{kind}-prefix-map={source}={target}"
     for source, target in ((SOURCE, "/src/kustgloed"), (CORE, "/sdk/platformio"))
@@ -68,7 +68,6 @@ def prepare_source():
     upstream = read_config("platformio.ini")
     override = read_config("platformio_override.sample.ini")
     base_flags = {
-        "kite": override["env:kite"]["build_flags"],
         "kite_s3": "${env:esp32s3dev_16MB_opi.build_flags}",
         "kite_c3": override["env:kite_c3"]["build_flags"],
         "esp32dev": upstream["env:esp32dev"]["build_flags"],
@@ -126,6 +125,8 @@ def build_and_scan(report):
     logged("npm", "npm", "ci", "--no-audit", "--no-fund")
     logged("ui-build", "npm", "run", "build")
     logged("ui-tests", "npm", "test")
+    logged("notice-tests", "python", "-m", "unittest", "discover", "-s", "tools", "-p", "test_check_notice.py")
+    logged("notice", "python", "tools/check-notice.py")
     # Fails when the source date is within 18 months of the trust anchor end.
     cert_test = Path("/work/kite-wind-cert-test")
     logged("cert-test-build", "c++", "-std=c++11", "-Wall", "-Wextra", "-Werror",
@@ -153,8 +154,6 @@ def build_and_scan(report):
             saved = Path("/work") / f"{profile}-factory.bin"
             shutil.copyfile(factory, saved)
             packaged.append(saved)
-        if profile == "kite" and primary.with_suffix(".bin.gz") not in packaged:
-            raise RuntimeError("kite: missing gzip release image")
         if profile == "kite_s3" and not factory.is_file():
             raise RuntimeError("kite_s3: missing factory image")
         artifacts[profile] = (primary, packaged)
@@ -168,7 +167,8 @@ def build_and_scan(report):
     if unsafe:
         raise RuntimeError("packaged images contain /Users or /home paths")
 
-    for profile, (_, packaged) in artifacts.items():
+    for profile in PUBLISHED:
+        _, packaged = artifacts[profile]
         target = OUTPUT / "images" / profile
         target.mkdir(parents=True)
         for image in packaged:

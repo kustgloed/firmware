@@ -5,7 +5,7 @@ Copyright (c) 2026 Chura IT Consultancy (Kustgloed)
 
 # Security reports
 
-Send vulnerability reports privately to support@kustgloed.nl. Include the
+Send vulnerability reports privately to security@kustgloed.nl. Include the
 affected firmware version, the impact, and enough information to reproduce
 the issue. Keep credentials and personal data out of the report.
 

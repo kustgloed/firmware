@@ -9,7 +9,7 @@ This usermod polls `GET /device/render` on the wind map server and plays the eff
 
 ## Build
 
-Enable `kite_wind` in `custom_usermods`. The supported controller build is `kite_c3` (ESP32-C3). The release check also builds `kite_s3`, `kite` (ESP8266) and `esp32dev`. Run `npm ci`, `npm run build`, `npm test`, and `pio run -e kite_c3`.
+Enable `kite_wind` in `custom_usermods`. The supported controller build is `kite_c3` (ESP32-C3). The release check also builds `kite_s3` and `esp32dev`. Run `npm ci`, `npm run build`, `npm test`, and `pio run -e kite_c3`.
 
 If PlatformIO needs a different Python version, install it in a virtual environment and run `python -m platformio run -e kite_c3`.
 
@@ -37,9 +37,9 @@ Each poll is one request: `GET /device/render?contract=2&model=nl-51-v1[&digest=
 | Platform | Transport | Cadence | Hold after the last success |
 | --- | --- | --- | --- |
 | ESP32-C3 (`kite_c3`) and ESP32-S3 with PSRAM | HTTPS on port 443, or plain HTTP for LAN hosts, from a worker task | Every 10 min after a success; retries after 30 s, 1 min, 2 min, then every 5 min; HTTP 401 retries after 10 min | 30 min |
-| ESP8266 and classic ESP32 | Plain HTTP for LAN hosts | Every 10 s, with an 8 s request deadline | 60 s |
+| Classic ESP32 | Plain HTTP for LAN hosts | Every 10 s, with an 8 s request deadline | 60 s |
 
-- HTTPS builds pin the ISRG Root X1 certificate (`isrg_root_x1.h`) and refuse plain HTTP to a public host (code 3). ESP8266 and classic ESP32 refuse port 443.
+- HTTPS builds pin the ISRG Root X1 certificate (`isrg_root_x1.h`) and refuse plain HTTP to a public host (code 3). Classic ESP32 refuses port 443.
 - Plain HTTP works only for private IPv4 addresses, `localhost` and `.local` names. The Kustgloed server refuses plain HTTP on this route, so it needs port 443.
 - One TLS session serves each poll. A heap guard fails the poll (code 1) when free internal heap is below 40960 bytes or the largest free block is below 20480 bytes (`MIN_FREE_HEAP_BYTES`, `MIN_LARGEST_BLOCK_BYTES` in `http_exchange.h`).
 - Each exchange has a 20-second acceptance deadline. Connect, handshake and stalled reads or writes are limited to 8 seconds.
@@ -51,7 +51,7 @@ Each poll is one request: `GET /device/render?contract=2&model=nl-51-v1[&digest=
 The response is Protocol Buffers (`contracts/device/render.proto` in the Kustgloed project). The generated code and the nanopb 0.4.9.1 decoder live in `nanopb/`.
 
 - The response head is limited to 768 bytes and needs `Content-Length`. Chunked transfer is rejected. The body is limited to 4096 bytes.
-- ESP32-C3 and ESP32-S3 decode the body from the connection. ESP8266 and classic ESP32 collect the reply in a bounded buffer first.
+- ESP32-C3 and ESP32-S3 decode the body from the connection. Classic ESP32 collects the reply in a bounded buffer first.
 - Limits are 26 tracks, 256 segments and 51 lamps on pixels 1 to 51. Segment durations are 1 to 60000 ms, and values are 0 to 100 percent.
 - The whole response is checked before activation. A malformed, over-limit or invalid response keeps the previous state and counts as rejected (code 6).
 - A response without a definition is valid only when its digest equals the active one.

@@ -19,10 +19,12 @@ The base is the upstream **development snapshot 17.0.0-devV5**, pinned to
 | `tools/kite-wind-render-test.cpp` | Checks the version-2 player: activation, digest reuse, rejection, brightness scaling and value math. |
 | `tools/kite-wind-status-test.cpp` | Checks system lamp blink timing, color and level. |
 | `tools/kite-pages-test.js` | Checks the language helpers, the site links with firmware version, the home icon markup, the welcome and hub page, the update page, the root route and the installed version display. |
-| `tools/release-check/` | Builds and scans packaged release images in a clean container for all four supported boards. Passes the commit and its time to the build, checks both in the ESP32-C3 build log, and runs the certificate date test. |
+| `tools/release-check/` | Builds and scans packaged release images in a clean container for all three supported boards. Publishes only the ESP32-C3 images. Passes the commit and its time to the build, checks both in the ESP32-C3 build log, and runs the certificate date test, the notice check and its tests before the builds. |
+| `tools/check-notice.py` | Compares the `NOTICE.md` component table with the PlatformIO pins and the vendored folders, refuses unchecked usermods and their dependencies, and lists unverified rows. |
+| `tools/test_check_notice.py` | Tests the notice check. |
 | `tools/partitions-kite-s3.csv` | Supplies the existing ESP32-S3 flash partition layout. |
 | `tools/partitions-kite-c3.csv` | Supplies the ESP32-C3 flash partition layout. |
-| `platformio_override.sample.ini` | Preserves the upstream examples and adds the four Kustgloed board environments. The ESP32-C3 environment runs the firmware version script. It also turns off the socket server. It sets the C3 button default to GPIO9, the controller's physical button, so the recovery gesture reaches it, and serves the welcome page at the root path. Sets a 1500 mA default power limit and a 55% startup brightness (141). |
+| `platformio_override.sample.ini` | Preserves the upstream examples and adds the three Kustgloed board environments. The ESP32-C3 environment runs the firmware version script. It also turns off the socket server. It sets the C3 button default to GPIO9, the controller's physical button, so the recovery gesture reaches it, and serves the welcome page at the root path. Sets a 1500 mA default power limit and a 55% startup brightness (141). |
 | `VERSION` | Holds the firmware release number. |
 | `tools/kite_version.py` | Defines the firmware version from `VERSION`, the short commit (or `KITE_FW_COMMIT` when the checkout has no commit) and the build environment, and fails the build on an invalid value. Defines the build epoch for the certificate clock floor from `SOURCE_DATE_EPOCH` or the commit time, and fails the build on an invalid or future value. |
 | `wled00/asyncDNS.h` | Holds the lwIP core lock during DNS calls where core locking is enabled. |
@@ -68,8 +70,8 @@ The base is the upstream **development snapshot 17.0.0-devV5**, pinned to
 | `.github/workflows/usermods.yml` | Removes upstream usermod automation. |
 | `.github/workflows/wled-ci.yml` | Removes upstream CI automation. |
 | `readme.md` → `README.md` | Replaces the upstream introduction with Kustgloed build and source instructions. |
-| `NOTICE.md` | Records upstream attribution and the pinned base. |
+| `NOTICE.md` | Records upstream attribution, the pinned base, the Kustgloed copyright, the third-party component table, replacement and source information, and contacts. |
 | `CHANGES.md` | Lists the changes from upstream. |
-| `SECURITY.md` | Gives a private vulnerability reporting contact. |
-| `docs/THIRD-PARTY.md` | Records third-party terms and open distribution checks. |
+| `SECURITY.md` | Gives the private vulnerability reporting contact, security@kustgloed.nl. |
+| `docs/THIRD-PARTY.md` | Points to the component table in `NOTICE.md` and records the trust anchor and open distribution checks. |
 | `docs/UPSTREAM.md` | Describes how to update the upstream base. |

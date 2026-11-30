@@ -12,7 +12,6 @@ service and displays conditions on addressable LEDs.
 | --- | --- |
 | `kite_s3` | ESP32-S3 with 16 MB flash and octal PSRAM |
 | `kite_c3` | ESP32-C3, 4 MB flash |
-| `kite` | ESP8266 D1 mini |
 | `esp32dev` | Classic ESP32 development board |
 
 ## Build from source
@@ -27,7 +26,7 @@ npm run build
 pio run -e kite_s3
 ```
 
-Choose `kite_c3`, `kite`, or `esp32dev` for the corresponding board. The UI build
+Choose `kite_c3` or `esp32dev` for the corresponding board. The UI build
 generates headers from the checked-in UI source. The build uses the
 public sample and upstream defaults. Configure device Wi-Fi and service
 access after flashing.
@@ -52,15 +51,19 @@ printf '%s\n' "$output"
 tools/release-check/run.sh "$output"
 ```
 
-The check builds `kite`, `kite_s3`, `kite_c3`, and `esp32dev` in a clean Linux ARM64
-container. It builds the source at `HEAD` by default. Pass a commit or tag
-as the second argument to select another revision. The source archive excludes
-working-tree files and local device settings.
+The check builds `kite_s3`, `kite_c3`, and `esp32dev` in a clean Linux ARM64
+container. Only the `kite_c3` images are published. It builds the source at
+`HEAD` by default. Pass a commit or tag as the second argument to select
+another revision. The source archive excludes working-tree files and local
+device settings.
 
-The check verifies both compiler path-map flags and scans the raw, gzip,
-and factory images produced by the build for `/Users` and `/home` paths.
-A passing run writes the verified images under `images/` in the output
-directory, with build logs and SHA-256 checksums in `results.txt`.
+The check tests the notice check and compares `NOTICE.md` with the build
+configuration. It works only for revisions that contain
+`tools/check-notice.py`. It verifies both
+compiler path-map flags and scans the raw and factory images produced by the
+build for `/Users` and `/home` paths. A passing run writes the verified
+`kite_c3` images under `images/` in the output directory, with build logs and
+SHA-256 checksums in `results.txt`.
 
 ## Flash
 
