@@ -22,7 +22,7 @@ constexpr int64_t MIN_VALID_UTC = BUILD_EPOCH_UTC > CLOCK_FLOOR_UTC ? BUILD_EPOC
 static_assert(MIN_VALID_UTC <= UINT32_MAX, "the clock floor must fit the 32-bit NTP time");
 constexpr unsigned MAX_CHAIN = 4; // received certificates examined, leaf included
 
-// Trust anchor: raw DER subject and notAfter of the compiled-in root.
+// Trust anchor: raw DER subject and notAfter of a compiled-in root.
 struct Anchor {
   const unsigned char* subject;
   size_t subjectLength;
@@ -60,11 +60,12 @@ template <class Buf> bool sameName(const Buf& name, const unsigned char* raw, si
 }
 
 // Walks the peer chain as received (leaf first, linked by next). Checks the leaf and each certificate
-// that issued the previous one, skips unrelated extras, and stops at the certificate the anchor issued,
-// so a stale cross-signed root behind it is ignored. Fails closed: no chain, clock below the floor or
-// past the anchor, a bad or out-of-range date, or no anchor-issued certificate within MAX_CHAIN.
-template <class Crt> bool chainDatesValid(const Crt* crt, int64_t now, const Anchor& anchor) {
-  if (!crt || now < MIN_VALID_UTC || now > anchor.notAfter) return false;
+// that issued the previous one, skips unrelated extras, and stops at the first certificate whose issuer
+// is an anchor, so a stale cross-signed root behind it is ignored. That anchor decides: after its end the
+// chain fails, so padded extra certificates cannot extend the walk to another anchor. Fails closed: no
+// chain, clock below the floor, a bad or out-of-range date, or no such certificate within MAX_CHAIN.
+template <class Crt> bool chainDatesValid(const Crt* crt, int64_t now, const Anchor* anchors, size_t count) {
+  if (!crt || !anchors || now < MIN_VALID_UTC) return false;
   const Crt* previous = nullptr;
   for (unsigned seen = 0; crt && seen < MAX_CHAIN; crt = crt->next, ++seen) {
     // Takes the first later certificate whose subject matches by name; mbedTLS chose the path by signature.
@@ -73,19 +74,27 @@ template <class Crt> bool chainDatesValid(const Crt* crt, int64_t now, const Anc
     int64_t from = 0, to = 0;
     if (!mbedtlsTimeToEpoch(crt->valid_from, from) || !mbedtlsTimeToEpoch(crt->valid_to, to)) return false;
     if (!certDatesValid(from, to, now)) return false;
-    if (sameName(crt->issuer_raw, anchor.subject, anchor.subjectLength)) return true;
+    for (size_t i = 0; i < count; i++)
+      if (sameName(crt->issuer_raw, anchors[i].subject, anchors[i].subjectLength)) return now <= anchors[i].notAfter;
     previous = crt;
   }
   return false;
+}
+
+template <class Crt> bool chainDatesValid(const Crt* crt, int64_t now, const Anchor& anchor) {
+  return chainDatesValid(crt, now, &anchor, 1);
 }
 
 // Admission of one TLS session: admit() after each handshake, reset() on close. write() passes bytes
 // to the session only while the current handshake is admitted, so a rejected peer receives none.
 class SessionGate {
 public:
-  template <class Crt> bool admit(const Crt* chain, int64_t now, const Anchor& anchor) {
-    _admitted = chainDatesValid(chain, now, anchor);
+  template <class Crt> bool admit(const Crt* chain, int64_t now, const Anchor* anchors, size_t count) {
+    _admitted = chainDatesValid(chain, now, anchors, count);
     return _admitted;
+  }
+  template <class Crt> bool admit(const Crt* chain, int64_t now, const Anchor& anchor) {
+    return admit(chain, now, &anchor, 1);
   }
   void reset() { _admitted = false; }
   bool admitted() const { return _admitted; }

@@ -36,11 +36,12 @@ Each poll is one request: `GET /device/render?contract=2&model=nl-51-v1[&digest=
 
 | Platform | Transport | Cadence | Hold after the last success |
 | --- | --- | --- | --- |
-| ESP32-C3 (`kite_c3`) and ESP32-S3 with PSRAM | HTTPS on port 443, or plain HTTP for LAN hosts, from a worker task | Every 10 min after a success; retries after 30 s, 1 min, 2 min, then every 5 min; HTTP 401 retries after 10 min | 30 min |
+| ESP32-C3 (`kite_c3`) and ESP32-S3 with PSRAM | HTTPS on port 443 from a worker task; the S3 and `kite_c3_dev` builds also allow plain HTTP for LAN hosts | Every 10 min after a success; retries after 30 s, 1 min, 2 min, then every 5 min; HTTP 401 retries after 10 min | 30 min |
 | Classic ESP32 | Plain HTTP for LAN hosts | Every 10 s, with an 8 s request deadline | 60 s |
 
-- HTTPS builds pin the ISRG Root X1 certificate (`isrg_root_x1.h`) and refuse plain HTTP to a public host (code 3). Classic ESP32 refuses port 443.
-- Plain HTTP works only for private IPv4 addresses, `localhost` and `.local` names. The Kustgloed server refuses plain HTTP on this route, so it needs port 443.
+- HTTPS builds pin ISRG Root X1 and ISRG Root YR (`trust_anchors.h`, `isrg_root_x1.h`, `isrg_root_yr.h`) and refuse plain HTTP to a public host (code 3). Classic ESP32 refuses port 443.
+- The `kite_c3` build uses HTTPS only and refuses any other port (code 3). LAN HTTP needs the `kite_c3_dev` developer build and `configure-wled.py --allow-lan-http`. Never sign or hand over a developer build.
+- Where allowed, plain HTTP works only for private IPv4 addresses, `localhost` and `.local` names. The Kustgloed server refuses plain HTTP on this route, so it needs port 443.
 - One TLS session serves each poll. A heap guard fails the poll (code 1) when free internal heap is below 40960 bytes or the largest free block is below 20480 bytes (`MIN_FREE_HEAP_BYTES`, `MIN_LARGEST_BLOCK_BYTES` in `http_exchange.h`).
 - Each exchange has a 20-second acceptance deadline. Connect, handshake and stalled reads or writes are limited to 8 seconds.
 - Every request carries `X-Firmware-Version` (`<VERSION>+<short commit>.<environment>`, at most 64 characters of `[0-9A-Za-z._+-]`). The ESP32-C3 build gets it from `tools/kite_version.py` and the `VERSION` file; other builds send `0.0.0+unknown`.
@@ -84,9 +85,9 @@ Physical pixel 0 (the first lamp) shows solid green while the last complete resp
 | 11 | HTTP 5xx: server-side failure (for example database unavailable) |
 | 12 | TLS verification failed, certificate dates invalid, or system clock unusable for HTTPS |
 
-HTTPS (ESP32-S3 and ESP32-C3, port 443) waits for WLED's own NTP time. Enable NTP in WLED's time settings; without it code 12 persists and no HTTPS poll starts.
+HTTPS (ESP32-S3 and ESP32-C3, port 443) waits for WLED's own NTP time. Enable NTP in WLED's time settings; without it code 12 persists and no HTTPS poll starts. The `kite_c3` build enables it by default. A certificate date failure or an unusable clock starts a new time sync, at most once every 5 minutes.
 
-The pinned mbedTLS skips certificate dates, so `cert_dates.h` checks them after every handshake, before the first request byte. It checks the leaf and each served intermediate up to the one ISRG Root X1 issued, skips unrelated extras, and rejects a clock past the root's end (2035-06-04). Validity is inclusive at both ends. A failure gives code 12 with the normal backoff and counts one `Kite TLS error`. The clock floor is 2026-01-01 or the build's `KITE_BUILD_EPOCH`, if later. `tools/kite_version.py` takes that epoch from `SOURCE_DATE_EPOCH`, else from the commit time; the release check passes both the commit and its time automatically. The build refuses a source date more than one day ahead of real time; a unit flashed from a build dated ahead shows code 12 until real time catches up (at most a day), then recovers by itself.
+The pinned mbedTLS skips certificate dates, so `cert_dates.h` checks them after every handshake, before the first request byte. It checks the leaf and each served intermediate up to the first one that a pinned root issued and skips unrelated extras. A root counts only until its end date (X1 2035-06-04, YR 2045-09-02). Validity is inclusive at both ends. A failure gives code 12 with the normal backoff and counts one `Kite TLS error`. The clock floor is 2026-01-01 or the build's `KITE_BUILD_EPOCH`, if later. `tools/kite_version.py` takes that epoch from `SOURCE_DATE_EPOCH`, else from the commit time; the release check passes both the commit and its time automatically. The build refuses a source date more than one day ahead of real time; a unit flashed from a build dated ahead shows code 12 until real time catches up (at most a day), then recovers by itself.
 
 Setup and network faults take priority. Otherwise the latest error remains until a successful poll. Code 7 applies when no more specific error exists. Debug logs report changes to the numeric status code without connection settings or credentials.
 
@@ -114,19 +115,9 @@ The info panel (`/json/info`, section `u`) reports `Kite wind` (state text and l
 Run from the firmware root. The decoder tests link the vendored C files, built without `-Werror`:
 
 ```sh
-o="$(mktemp -d)"
-for f in pb_decode pb_common render.pb; do cc -std=c99 -Wall -Wextra -c "usermods/kite_wind/nanopb/$f.c" -o "$o/$f.o"; done
-for t in status poll-policy cert http access; do
-  c++ -std=c++11 -Wall -Wextra -Werror "tools/kite-wind-$t-test.cpp" -o "$o/$t" && "$o/$t" || echo "FAILED $t"
-done
-c++ -std=c++11 -Wall -Wextra -Werror tools/kite-wind-proto-test.cpp usermods/kite_wind/render_proto.cpp "$o"/*.o -o "$o/proto" && "$o/proto"
-c++ -std=c++11 -Wall -Wextra -Werror tools/kite-wind-render-test.cpp usermods/kite_wind/render_engine.cpp usermods/kite_wind/render_proto.cpp "$o"/*.o -o "$o/render" && "$o/render"
+tools/run-host-tests.sh
 ```
 
-The proto test accepts an optional directory of server-written samples (`contracts/device/samples` in the Kustgloed project) as its argument.
+The script passes an optional first argument to the proto test: a directory of server-written samples (`contracts/device/samples` in the Kustgloed project). For example, `tools/run-host-tests.sh ../contracts/device/samples`.
 
-The certificate test checks dates, the chain walk, the clock floor, the session gate and the anchor constants. It fails when ISRG Root X1 ends within 18 months of `SOURCE_DATE_EPOCH` or the current time. Also run its clock floor variant:
-
-```sh
-c++ -std=c++11 -Wall -Wextra -Werror -DKITE_BUILD_EPOCH=1795000000 -DKITE_TEST_FLOOR=1795000000 tools/kite-wind-cert-test.cpp -o "$o/cert-floor" && "$o/cert-floor"
-```
+The certificate test checks dates, the chain walk, the clock floor, the session gate and the anchor constants. It fails when ISRG Root X1 or ISRG Root YR ends within 18 months of `SOURCE_DATE_EPOCH` or the current time. The script also runs its clock floor variant.

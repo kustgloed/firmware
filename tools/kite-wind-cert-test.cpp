@@ -3,7 +3,7 @@
 
 #undef NDEBUG
 #include "../usermods/kite_wind/cert_dates.h"
-#include "../usermods/kite_wind/isrg_root_x1.h"
+#include "../usermods/kite_wind/trust_anchors.h"
 #include <cassert>
 #include <cstdio>
 #include <cstdlib>
@@ -249,6 +249,41 @@ static void testGate() {
   assert(!gate.admit(&future, DEC_2026, TEST_ANCHOR) && gate.write(second, request, length) == 0 && !second.writes);
 }
 
+// Two anchors: the walk may end at either one, and an ended anchor does not satisfy it.
+static void testTwoAnchors() {
+  static const char OTHER_ROOT[] = "Kite Test Root Y (throw-away)";
+  const Anchor both[2] = {TEST_ANCHOR,
+    {reinterpret_cast<const unsigned char*>(OTHER_ROOT), sizeof(OTHER_ROOT) - 1, 1893456000}}; // ends 2030-01-01
+  Crt cross = cert({2026, 1, 1, 0, 0, 0}, {2031, 1, 1, 0, 0, 0}, OTHER_ROOT, TEST_ROOT);
+  Crt inter = cert({2026, 1, 1, 0, 0, 0}, {2031, 1, 1, 0, 0, 0}, INT, OTHER_ROOT, &cross);
+  Crt leaf = cert({2026, 11, 1, 0, 0, 0}, {2027, 2, 1, 0, 0, 0}, LEAF, INT, &inter);
+  assert(chainDatesValid(&leaf, DEC_2026, both, 2));       // ends at the second anchor
+  assert(chainDatesValid(&leaf, DEC_2026, both, 1));       // or at the first, through the cross certificate
+  inter.next = nullptr;
+  assert(chainDatesValid(&leaf, DEC_2026, both, 2));
+  assert(!chainDatesValid(&leaf, DEC_2026, both, 1));
+  Crt first = cert({2026, 11, 1, 0, 0, 0}, {2027, 2, 1, 0, 0, 0}, LEAF, TEST_ROOT);
+  assert(chainDatesValid(&first, DEC_2026, both, 2));      // ends at the first of two anchors
+  Crt late = cert({2026, 1, 1, 0, 0, 0}, {2040, 1, 1, 0, 0, 0}, LEAF, OTHER_ROOT);
+  assert(!chainDatesValid(&late, 1893456001, both, 2));    // second anchor ended
+  assert(!chainDatesValid(&late, DEC_2026, both, 0));
+  SessionGate gate;
+  assert(gate.admit(&leaf, DEC_2026, both, 2) && !gate.admit(&leaf, DEC_2026, both, 1));
+}
+
+// A name match is final: once an anchor has ended, a padded extra certificate that carries its name and
+// points at a later anchor must not extend the walk.
+static void testEndedAnchorIsTerminal() {
+  static const char OLD_ROOT[] = "Kite Test Root O (throw-away)";
+  const Anchor both[2] = {
+    {reinterpret_cast<const unsigned char*>(OLD_ROOT), sizeof(OLD_ROOT) - 1, 1893456000}, TEST_ANCHOR}; // ends 2030-01-01
+  Crt padded = cert({2026, 1, 1, 0, 0, 0}, {2040, 1, 1, 0, 0, 0}, OLD_ROOT, TEST_ROOT);
+  Crt inter = cert({2026, 1, 1, 0, 0, 0}, {2040, 1, 1, 0, 0, 0}, INT, OLD_ROOT, &padded);
+  Crt leaf = cert({2026, 1, 1, 0, 0, 0}, {2040, 1, 1, 0, 0, 0}, LEAF, INT, &inter);
+  assert(chainDatesValid(&leaf, 1893456000, both, 2));
+  assert(!chainDatesValid(&leaf, 1893456001, both, 2));
+}
+
 // Decodes the compiled-in PEM so the named constants cannot drift from the anchor itself.
 static size_t decodePem(const char* pem, unsigned char* out, size_t cap) {
   const char* body = strstr(pem, "-----\n");
@@ -273,28 +308,127 @@ static size_t decodePem(const char* pem, unsigned char* out, size_t cap) {
   return used;
 }
 
-static int twoDigits(const unsigned char* p) { return (p[0] - '0') * 10 + (p[1] - '0'); }
-
-static void testAnchorConstants() {
-  unsigned char der[2048];
-  const size_t length = decodePem(KiteWindTls::ISRG_ROOT_X1_PEM, der, sizeof(der));
-  assert(length == 1391); // SEQUENCE header (4 bytes) plus 1387
-  const unsigned char* subject = KiteWindTls::ISRG_ROOT_X1_SUBJECT;
-  const size_t n = KiteWindTls::ISRG_ROOT_X1_SUBJECT_LENGTH;
-  assert(n == 81 && subject[0] == 0x30 && subject[1] == n - 2);
-  // Self-signed: issuer (offset 47) and subject (offset 160) both equal the constant.
-  assert(!memcmp(der + 47, subject, n) && !memcmp(der + 160, subject, n));
-  // Validity: SEQUENCE of two 13-byte UTCTimes; the second is notAfter.
-  const unsigned char* validity = der + 128;
-  assert(validity[0] == 0x30 && validity[1] == 0x1e && validity[17] == 0x17 && validity[18] == 0x0d && validity[31] == 'Z');
-  const unsigned char* t = validity + 19;
-  int year = twoDigits(t);
-  Time notAfter = {year < 50 ? 2000 + year : 1900 + year, twoDigits(t + 2), twoDigits(t + 4), twoDigits(t + 6), twoDigits(t + 8), twoDigits(t + 10)};
-  assert(epoch(notAfter) == KiteWindTls::ISRG_ROOT_X1_NOT_AFTER_UTC);
-  static_assert(KiteWindTls::ISRG_ROOT_X1_NOT_AFTER_UTC == 2064567878, "2035-06-04T11:04:38Z");
+// The real table: chains shaped like the served one, ending at either root.
+static void testPinnedRoots() {
+  using namespace KiteWindTls;
+  assert(ANCHOR_COUNT == 2);
+  const Buf x1 = {ISRG_ROOT_X1_SUBJECT_LENGTH, ISRG_ROOT_X1_SUBJECT};
+  const Buf yr = {ISRG_ROOT_YR_SUBJECT_LENGTH, ISRG_ROOT_YR_SUBJECT};
+  // Served shape: leaf, YR1, Root YR cross-signed by X1.
+  Crt cross = cert({2026, 5, 13, 0, 0, 0}, {2032, 9, 2, 23, 59, 59}, "", "");
+  cross.subject_raw = yr;
+  cross.issuer_raw = x1;
+  Crt yr1 = cert({2025, 9, 3, 0, 0, 0}, {2028, 9, 2, 23, 59, 59}, "YR1", "", &cross);
+  yr1.issuer_raw = yr;
+  Crt leaf = cert({2026, 11, 20, 20, 8, 15}, {2027, 2, 18, 20, 8, 14}, "api", "YR1", &yr1);
+  assert(chainDatesValid(&leaf, DEC_2026, ANCHORS, ANCHOR_COUNT));
+  assert(chainDatesValid(&leaf, DEC_2026, ANCHORS, 1)); // X1 alone, through the cross certificate
+  yr1.next = nullptr;
+  assert(chainDatesValid(&leaf, DEC_2026, ANCHORS, ANCHOR_COUNT));
+  assert(!chainDatesValid(&leaf, DEC_2026, ANCHORS, 1));
+  // A root counts only until its end date.
+  for (size_t i = 0; i < ANCHOR_COUNT; i++) {
+    Crt lasting = cert({2026, 1, 1, 0, 0, 0}, {2050, 1, 1, 0, 0, 0}, LEAF, "");
+    lasting.issuer_raw = Buf{ANCHORS[i].subjectLength, ANCHORS[i].subject};
+    assert(chainDatesValid(&lasting, ANCHORS[i].notAfter, ANCHORS, ANCHOR_COUNT));
+    assert(!chainDatesValid(&lasting, ANCHORS[i].notAfter + 1, ANCHORS, ANCHOR_COUNT));
+  }
+  // After X1 ends, an extra certificate named X1 and issued by Root YR changes nothing.
+  Crt padded = cert({2026, 1, 1, 0, 0, 0}, {2050, 1, 1, 0, 0, 0}, "", "");
+  padded.subject_raw = x1;
+  padded.issuer_raw = yr;
+  Crt under = cert({2026, 1, 1, 0, 0, 0}, {2050, 1, 1, 0, 0, 0}, "R", "", &padded);
+  under.issuer_raw = x1;
+  Crt old = cert({2026, 1, 1, 0, 0, 0}, {2050, 1, 1, 0, 0, 0}, LEAF, "R", &under);
+  assert(chainDatesValid(&old, ISRG_ROOT_X1_NOT_AFTER_UTC, ANCHORS, ANCHOR_COUNT));
+  assert(!chainDatesValid(&old, ISRG_ROOT_X1_NOT_AFTER_UTC + 1, ANCHORS, ANCHOR_COUNT));
 }
 
-// Automatic notice: fails once the compiled-in root ends within 18 months of the source date
+// SHA-256 (FIPS 180-4) for the PEM fingerprint check, so no byte of a pinned root can change unnoticed.
+static uint32_t rotr(uint32_t v, unsigned n) { return (v >> n) | (v << (32 - n)); }
+
+static void sha256(const unsigned char* data, size_t length, unsigned char out[32]) {
+  static const uint32_t K[64] = {
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2};
+  uint32_t h[8] = {0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19};
+  const size_t blocks = (length + 72) / 64; // data, 0x80, zeros and the 64-bit bit length
+  for (size_t block = 0; block < blocks; block++) {
+    uint32_t w[64] = {0};
+    for (size_t i = 0; i < 64; i++) {
+      const size_t at = block * 64 + i;
+      unsigned byte = at < length ? data[at] : at == length ? 0x80 : 0;
+      if (block == blocks - 1 && i >= 56) byte = static_cast<unsigned char>((static_cast<uint64_t>(length) * 8) >> (8 * (63 - i)));
+      w[i / 4] |= static_cast<uint32_t>(byte) << (24 - 8 * (i % 4));
+    }
+    for (size_t i = 16; i < 64; i++)
+      w[i] = w[i - 16] + (rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >> 3)) + w[i - 7] +
+             (rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >> 10));
+    uint32_t v[8];
+    memcpy(v, h, sizeof(v));
+    for (size_t i = 0; i < 64; i++) {
+      const uint32_t t1 = v[7] + (rotr(v[4], 6) ^ rotr(v[4], 11) ^ rotr(v[4], 25)) + ((v[4] & v[5]) ^ (~v[4] & v[6])) + K[i] + w[i];
+      const uint32_t t2 = (rotr(v[0], 2) ^ rotr(v[0], 13) ^ rotr(v[0], 22)) + ((v[0] & v[1]) ^ (v[0] & v[2]) ^ (v[1] & v[2]));
+      for (size_t j = 7; j; j--) v[j] = v[j - 1];
+      v[4] += t1;
+      v[0] = t1 + t2;
+    }
+    for (size_t i = 0; i < 8; i++) h[i] += v[i];
+  }
+  for (size_t i = 0; i < 32; i++) out[i] = static_cast<unsigned char>(h[i / 4] >> (24 - 8 * (i % 4)));
+}
+
+static int twoDigits(const unsigned char* p) { return (p[0] - '0') * 10 + (p[1] - '0'); }
+
+// Decodes a compiled-in PEM and pins its DER length and SHA-256, the value in its header comment. Then
+// checks that the named constants match the self-signed certificate: subject (also the issuer) at the
+// given offsets and the validity end.
+static void checkAnchor(const char* pem, size_t derLength, const char* fingerprint, const KiteWindCert::Anchor& anchor,
+                        size_t issuerAt, size_t validityAt, size_t subjectAt) {
+  unsigned char der[2048];
+  const size_t length = decodePem(pem, der, sizeof(der));
+  assert(length == derLength);
+  unsigned char digest[32];
+  sha256(der, length, digest);
+  char hex[65];
+  for (size_t i = 0; i < 32; i++) snprintf(hex + 2 * i, 3, "%02x", digest[i]);
+  assert(!strcmp(hex, fingerprint));
+  const size_t n = anchor.subjectLength;
+  assert(anchor.subject[0] == 0x30 && anchor.subject[1] == n - 2);
+  assert(!memcmp(der + issuerAt, anchor.subject, n) && !memcmp(der + subjectAt, anchor.subject, n));
+  // Validity: SEQUENCE of two 13-byte UTCTimes; the second is notAfter.
+  const unsigned char* validity = der + validityAt;
+  assert(validity[0] == 0x30 && validity[1] == 0x1e && validity[17] == 0x17 && validity[18] == 0x0d && validity[31] == 'Z');
+  const unsigned char* t = validity + 19;
+  const int year = twoDigits(t);
+  const Time notAfter = {year < 50 ? 2000 + year : 1900 + year, twoDigits(t + 2), twoDigits(t + 4), twoDigits(t + 6), twoDigits(t + 8), twoDigits(t + 10)};
+  assert(epoch(notAfter) == anchor.notAfter);
+}
+
+static void testAnchorConstants() {
+  using namespace KiteWindTls;
+  assert(ISRG_ROOT_X1_SUBJECT_LENGTH == 81 && ISRG_ROOT_YR_SUBJECT_LENGTH == 48);
+  checkAnchor(ISRG_ROOT_X1_PEM, 1391, "96bcec06264976f37460779acf28c5a7cfe8a3c0aae11a8ffcee05c0bddf08c6",
+    ANCHORS[0], 47, 128, 160);
+  checkAnchor(ISRG_ROOT_YR_PEM, 1325, "e57b7e6f150c419102e8d5c055729ff967b9d1a829bf00cec89ca604ebf4a86f",
+    ANCHORS[1], 47, 95, 127);
+  static_assert(ISRG_ROOT_X1_NOT_AFTER_UTC == 2064567878, "2035-06-04T11:04:38Z");
+  static_assert(ISRG_ROOT_YR_NOT_AFTER_UTC == 2388009599, "2045-09-02T23:59:59Z");
+  // The compile-time bundle is exactly both texts, with one terminator.
+  const size_t first = sizeof(ISRG_ROOT_X1_PEM) - 1;
+  assert(sizeof(ROOT_BUNDLE.text) == first + sizeof(ISRG_ROOT_YR_PEM));
+  assert(!memcmp(ROOT_BUNDLE.text, ISRG_ROOT_X1_PEM, first));
+  assert(!memcmp(ROOT_BUNDLE.text + first, ISRG_ROOT_YR_PEM, sizeof(ISRG_ROOT_YR_PEM)));
+  assert(strlen(ROOT_BUNDLE.text) == sizeof(ROOT_BUNDLE.text) - 1);
+}
+
+// Automatic notice: fails once a compiled-in root ends within 18 months of the source date
 // (SOURCE_DATE_EPOCH, as set by the release check) or of the time the test runs.
 static int checkAnchorLifetime() {
   const int64_t margin = 548LL * 86400; // about 18 months
@@ -309,9 +443,12 @@ static int checkAnchorLifetime() {
       return 1;
     }
   }
-  if (KiteWindTls::ISRG_ROOT_X1_NOT_AFTER_UTC - reference < margin) {
-    fprintf(stderr, "ISRG Root X1 ends within 18 months: add its successor to usermods/kite_wind/isrg_root_x1.h\n");
-    return 1;
+  for (size_t i = 0; i < KiteWindTls::ANCHOR_COUNT; i++) {
+    if (KiteWindTls::ANCHORS[i].notAfter - reference < margin) {
+      fprintf(stderr, "%s ends within 18 months: add its successor in usermods/kite_wind/trust_anchors.h\n",
+        KiteWindTls::ANCHOR_NAMES[i]);
+      return 1;
+    }
   }
   return 0;
 }
@@ -323,6 +460,9 @@ int main() {
   testChain();
   testIsrgChain();
   testGate();
+  testTwoAnchors();
+  testEndedAnchorIsTerminal();
+  testPinnedRoots();
   testAnchorConstants();
   if (checkAnchorLifetime()) return 1;
   printf("kite-wind-cert-test: all checks passed (floor %lld)\n", static_cast<long long>(MIN_VALID_UTC));

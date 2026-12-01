@@ -226,6 +226,7 @@ void publishMqtt();
 //ntp.cpp
 void handleTime();
 void handleNetworkTime();
+void requestTimeResync(); // AI: new time sync soon, at most once every 5 minutes
 // void sendNTPPacket();    // local function, only used in ntp.cpp
 // bool checkNTPResponse(); // local function, only used in ntp.cpp
 void updateLocalTime();

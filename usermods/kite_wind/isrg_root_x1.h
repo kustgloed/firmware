@@ -10,7 +10,7 @@
 #include <stdint.h>
 
 namespace KiteWindTls {
-static const char ISRG_ROOT_X1_PEM[] =
+static constexpr char ISRG_ROOT_X1_PEM[] =
   "-----BEGIN CERTIFICATE-----\n"
   "MIIFazCCA1OgAwIBAgIRAIIQz7DSQONZRGPgu2OCiwAwDQYJKoZIhvcNAQELBQAw\n"
   "TzELMAkGA1UEBhMCVVMxKTAnBgNVBAoTIEludGVybmV0IFNlY3VyaXR5IFJlc2Vh\n"

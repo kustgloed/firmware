@@ -108,12 +108,14 @@ inline HostClass classifyHost(const char* host) {
   return HostClass::PublicName;
 }
 
-// Port 443 selects HTTPS (S3 build only); other ports allow HTTP for LAN hosts only.
-inline Scheme selectScheme(const char* host, unsigned port, bool httpsBuild) {
+// Port 443 selects HTTPS (worker builds only). Other ports allow HTTP for LAN hosts, and only
+// when the build permits it.
+inline Scheme selectScheme(const char* host, unsigned port, bool httpsBuild, bool lanHttp = true) {
   HostClass kind = classifyHost(host);
   if (kind == HostClass::Invalid || port == 0 || port > 65535) return Scheme::Refused;
   if (port == 443) return httpsBuild ? Scheme::Https : Scheme::Refused;
-  return kind == HostClass::PublicName || kind == HostClass::PublicIpv4 ? Scheme::Refused : Scheme::Http;
+  if (!lanHttp || kind == HostClass::PublicName || kind == HostClass::PublicIpv4) return Scheme::Refused;
+  return Scheme::Http;
 }
 
 // Check the numeric connection address (octets in dotted order, not an

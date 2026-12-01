@@ -82,6 +82,12 @@ static void testScheme() {
   assert(selectScheme("0x7f000001", 80, false) == Scheme::Refused);
   assert(selectScheme("10.0.0.1", 65535, false) == Scheme::Http);
   assert(selectScheme("10.0.0.1", 65536, false) == Scheme::Refused);
+  // A release build refuses LAN HTTP; HTTPS is unaffected.
+  assert(selectScheme("10.1.2.3", 8080, true, false) == Scheme::Refused);
+  assert(selectScheme("kite.local", 80, true, false) == Scheme::Refused);
+  assert(selectScheme("localhost", 8080, true, false) == Scheme::Refused);
+  assert(selectScheme("api.kustgloed.nl", 443, true, false) == Scheme::Https);
+  assert(selectScheme("10.0.0.1", 443, true, false) == Scheme::Https);
 }
 static void testForms() {
   assert(classifyHost("0x7f000001") == HostClass::PublicName);

@@ -12,7 +12,7 @@ and the existing notices under [vendored dependencies](../wled00/src/dependencie
 
 The component list is in [NOTICE.md](../NOTICE.md#third-party-components).
 
-The HTTPS builds also embed ISRG Root X1, a public trust anchor from
+The HTTPS builds also embed ISRG Root X1 and ISRG Root YR, public trust anchors from
 [Let's Encrypt](https://letsencrypt.org/certificates/).
 
 ## Open checks before device binaries are distributed
