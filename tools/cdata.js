@@ -452,6 +452,7 @@ const char PAGE_dmxmap[] PROGMEM = R"=====()=====";
       method: "gzip",
       filter: "html-minify",
     },
+    { file: "kite_data.htm", name: "PAGE_kite_data", method: "gzip", filter: "html-minify" },
     {
       file: "liveview.htm",
       name: "PAGE_liveview",

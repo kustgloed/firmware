@@ -110,6 +110,10 @@ Setup and network faults take priority. Otherwise the latest error remains until
 
 The info panel (`/json/info`, section `u`) reports `Kite wind` (state text and lamp count), `Kite LED capacity` (segment zero without pixel 0), `Kite system blink code`, `Wind data age` (after a success), `Kite lamp test` (seconds left) and `Kite successful polls`. C3 and S3 builds also report `Kite TLS errors`, `Kite worker stack free` (bytes) and `Kite min internal heap` (bytes).
 
+## Map data
+
+`/kite-data.htm` shows what the map holds and sends, and saves it as JSON. The list comes from `GET /kite-data`, which follows the update page's PIN rule and shows keys and passwords only as set or not set.
+
 ## Native validation
 
 Run from the firmware root. The decoder tests link the vendored C files, built without `-Werror`:

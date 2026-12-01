@@ -468,6 +468,24 @@ static void testClearNeedsWrite() {
   assert(resumeAtBoot(rs) == Mode::Setup && rs.writes == 3);  // clear, erase and record
 }
 
+// Files for removeIfPresent(): one file that may exist and may refuse removal.
+struct FakeRemove {
+  bool present, fail;
+  int removals;
+  FakeRemove(bool p, bool f) : present(p), fail(f), removals(0) {}
+  bool exists(const char*) { return present; }
+  bool remove(const char*) { removals++; if (fail) return false; present = false; return true; }
+};
+
+static void testRemoveIfPresent() {
+  FakeRemove missing{false, true};
+  assert(removeIfPresent(missing, "/x") && missing.removals == 0);  // a missing file is success
+  FakeRemove there{true, false};
+  assert(removeIfPresent(there, "/x") && !there.present && there.removals == 1);
+  FakeRemove stuck{true, true};
+  assert(!removeIfPresent(stuck, "/x") && stuck.present);  // reported, so the journal stays
+}
+
 static void testCommitBackoff() {
   CommitBackoff b;
   assert(b.due(0) && b.due(123456));
@@ -803,6 +821,7 @@ int main() {
   testModeRecord();
   testReplaceVerified();
   testClearNeedsWrite();
+  testRemoveIfPresent();
   testCommitBackoff();
   testProtectedFiles();
   testConnectionPolicy();

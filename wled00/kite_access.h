@@ -204,6 +204,9 @@ inline bool stationLoaded(const char* ssid, const char* pass, const char* defaul
 // networks were loaded, e.g. after a cut commit.
 inline bool clearNeedsWrite(bool journal, bool stationsLoaded) { return journal || stationsLoaded; }
 
+// Removes a file; a missing file is success. Fs: bool exists(path), bool remove(path).
+template <class Fs> bool removeIfPresent(Fs& fs, const char* path) { return !fs.exists(path) || fs.remove(path); }
+
 // Transitions over a Store with: Mode load() (reads storage), bool save(Mode) (durable record write),
 // bool clearStations(bool journal) (memory, and files per clearNeedsWrite), bool eraseProfile()
 // (framework-saved station profile), bool saveStations() (writes the in-memory networks).

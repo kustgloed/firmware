@@ -942,8 +942,10 @@ void WLED::initInterfaces()
 
     DEBUG_PRINTLN(F("mDNS started"));
     MDNS.addService("http", "tcp", 80);
+    #ifndef KITE_MDNS_HTTP_ONLY  // AI: Kustgloed builds announce no second service and no MAC
     MDNS.addService("wled", "tcp", 80);
     MDNS.addServiceTxt("wled", "tcp", "mac", escapedMac.c_str());
+    #endif
   }
   #endif
   server.begin();

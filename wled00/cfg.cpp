@@ -814,6 +814,7 @@ static const char s_mode_file[] PROGMEM = "/kite.mode";
 static const char s_mode_tmp[]  PROGMEM = "/kite.mode.tmp";
 static const char s_cfg_tmp[]   PROGMEM = "/cfg.json.tmp";
 static const char s_wsec_tmp[]  PROGMEM = "/wsec.json.tmp";  // contains "wsec", so file handlers refuse it
+static const char s_cfg_rst[] PROGMEM = "/rst.cfg.json";  // the copy resetConfig() leaves; may hold networks
 static bool kiteCommitting = false;  // the setup commit stores the candidate networks
 
 // A record that exists but cannot be read is Unreadable (closed), never None (lost record).
@@ -1494,8 +1495,8 @@ struct KiteStore {
   KiteAccess::Mode load() { return readKiteMode(); }
   bool save(KiteAccess::Mode mode) { return kiteSaveMode(mode); }
   // Drops every home network with its static addresses. When files may hold networks (journal, or
-  // networks loaded on a setup boot) it also resets the DNS server, rewrites the config and refreshes
-  // its backup so the old networks do not survive there either.
+  // networks loaded on a setup boot) it also resets the DNS server, deletes the reset copy, rewrites
+  // the config and refreshes its backup so the old networks do not survive there either.
   bool clearStations(bool journal) {
     bool loaded = false;  // any password (wsec.json) or non-default name (cfg.json), even from a cut write
     for (const WiFiConfig& w : multiWiFi) loaded |= KiteAccess::stationLoaded(w.clientSSID, w.clientPass, DEFAULT_CLIENT_SSID);
@@ -1504,7 +1505,8 @@ struct KiteStore {
     selectedWiFi = 0;
     if (!KiteAccess::clearNeedsWrite(journal, loaded)) return true;
     dnsAddress = IPAddress(8, 8, 8, 8);  // default from wled.h
-    return serializeConfigToFS() && backupConfig();
+    const bool removed = KiteAccess::removeIfPresent(WLED_FS, s_cfg_rst);  // first: frees space for the rewrite
+    return serializeConfigToFS() && backupConfig() && removed;
   }
   bool eraseProfile() {
   #ifdef ARDUINO_ARCH_ESP32
