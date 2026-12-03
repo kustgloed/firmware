@@ -137,6 +137,7 @@
 #include "src/dependencies/time/TimeLib.h"
 #include "src/dependencies/timezone/Timezone.h"
 #include "kite_access.h"
+#include "kite_radio.h"  // AI: radio lock rules
 #include "src/dependencies/toki/Toki.h"
 
 #ifndef WLED_DISABLE_ALEXA

@@ -13,7 +13,7 @@ flags=(-std=c++11 -Wall -Wextra -Werror)
 for f in pb_decode pb_common render.pb; do
   cc -std=c99 -Wall -Wextra -c "$um/nanopb/$f.c" -o "$out/$f.o"
 done
-plain=(status poll-policy cert http access ntp)
+plain=(status poll-policy cert http access ntp radio)
 for t in "${plain[@]}"; do
   c++ "${flags[@]}" "tools/kite-wind-$t-test.cpp" -o "$out/$t"
   "$out/$t"

@@ -62,6 +62,7 @@ bool deserializeConfig(JsonObject doc, bool fromFS) {
   JsonObject nw = doc["nw"];
 #ifndef WLED_DISABLE_ESPNOW
   CJSON(enableESPNow, nw[F("espnow")]);
+  enableESPNow = KiteRadio::espNow(enableESPNow);  // AI: radio lock keeps ESP-NOW off
   linked_remotes.clear();
   JsonVariant lrem = nw[F("linked_remote")];
   if (!lrem.isNull()) {
@@ -168,6 +169,7 @@ bool deserializeConfig(JsonObject doc, bool fromFS) {
   #else
     txPower = min(max((int)txPower, (int)WIFI_POWER_2dBm), (int)WIFI_POWER_19_5dBm);
   #endif
+  txPower = KiteRadio::txPower(txPower);  // AI: radio lock
 #endif
 
   JsonObject hw = doc[F("hw")];
