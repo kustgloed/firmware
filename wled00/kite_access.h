@@ -62,24 +62,11 @@ struct Lockout {
   void reset() { failures = 0; }
 };
 
-// One unlocked client at a time, bound to its IPv4 address.
-struct Session {
-  bool active = false;
-  uint32_t ip = 0;
-  uint32_t openedMs = 0;
-  // Closes the session once expiry is seen, so a counter wrap cannot revive it.
-  bool unlocked(uint32_t clientIp, uint32_t now) {
-    if (active && static_cast<uint32_t>(now - openedMs) >= SESSION_MS) active = false;
-    return active && clientIp != 0 && ip == clientIp;  // 0 is a non-IPv4 client, never matches
-  }
-  // Refuses address 0 (IPv6 clients map to it), so they cannot share one session.
-  void open(uint32_t clientIp, uint32_t now) {
-    if (clientIp == 0) return;
-    active = true; ip = clientIp; openedMs = now;
-  }
-  void touch(uint32_t now) { if (active) openedMs = now; }  // extends an open session
-  void close() { active = false; }
-};
+// Zeroes a secret buffer; volatile so the compiler keeps the stores before the buffer goes out of scope.
+inline void wipe(void* p, size_t n) {
+  volatile uint8_t* v = static_cast<volatile uint8_t*>(p);
+  while (n--) *v++ = 0;
+}
 
 // Compares in time that depends only on the longer length. Inputs must be non-null.
 inline bool secretsEqual(const char* a, const char* b) {
@@ -88,6 +75,107 @@ inline bool secretsEqual(const char* a, const char* b) {
   for (size_t i = 0; i < n; i++) diff |= static_cast<uint8_t>((i < la ? a[i] : 0) ^ (i < lb ? b[i] : 0));
   return diff == 0;
 }
+
+// Session token: 128 random bits as 32 lowercase hex characters. It travels in the cookie
+// kite_session (HttpOnly, SameSite=Strict, no Secure flag: the unit speaks plain HTTP on the LAN).
+constexpr size_t TOKEN_BYTES = 16, TOKEN_HEX = 32, TOKEN_BUF = TOKEN_HEX + 1;
+constexpr size_t COOKIE_HEADER_MAX = 512;  // a longer Cookie request header is ignored
+constexpr size_t SET_COOKIE_MAX = 112;
+constexpr char SESSION_COOKIE[] = "kite_session";
+
+inline bool hexDigit(char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); }
+inline bool validToken(const char* t) {
+  if (!t || strlen(t) != TOKEN_HEX) return false;
+  for (size_t i = 0; i < TOKEN_HEX; i++) if (!hexDigit(t[i])) return false;
+  return true;
+}
+// Hex-encodes TOKEN_BYTES bytes into out (TOKEN_BUF characters).
+inline void tokenHex(const uint8_t* bytes, char* out) {
+  static const char digits[] = "0123456789abcdef";
+  for (size_t i = 0; i < TOKEN_BYTES; i++) {
+    out[2 * i] = digits[bytes[i] >> 4];
+    out[2 * i + 1] = digits[bytes[i] & 15];
+  }
+  out[TOKEN_HEX] = 0;
+}
+// Draws a fresh token. fill writes n random bytes: the hardware RNG on the unit, a fake in host tests.
+inline void newToken(void (*fill)(uint8_t*, size_t), char* out) {
+  uint8_t raw[TOKEN_BYTES];
+  fill(raw, sizeof(raw));
+  tokenHex(raw, out);
+  wipe(raw, sizeof(raw));
+}
+
+// Copies the value of cookie `name` from a Cookie request header into out (cap bytes with the NUL).
+// False, with out emptied, for a missing cookie, an empty value, a value that does not fit, a name that
+// only ends or starts like `name`, or a header over COOKIE_HEADER_MAX. The first cookie of that name wins.
+inline bool cookieValue(const char* header, const char* name, char* out, size_t cap) {
+  if (!out || cap == 0) return false;
+  out[0] = 0;
+  if (!header || !name || !name[0] || strlen(header) > COOKIE_HEADER_MAX) return false;
+  const size_t nl = strlen(name);
+  const char* p = header;
+  while (*p) {
+    while (*p == ' ' || *p == '\t') p++;
+    const char* end = strchr(p, ';');
+    const size_t len = end ? static_cast<size_t>(end - p) : strlen(p);
+    if (len > nl && !strncmp(p, name, nl) && p[nl] == '=') {
+      const char* v = p + nl + 1;
+      size_t vl = len - nl - 1;
+      while (vl && (v[vl - 1] == ' ' || v[vl - 1] == '\t')) vl--;
+      if (vl == 0 || vl >= cap) return false;
+      memcpy(out, v, vl);
+      out[vl] = 0;
+      return true;
+    }
+    if (!end) break;
+    p = end + 1;
+  }
+  return false;
+}
+
+// Builds the Set-Cookie value that hands a valid token to the client. False, with out emptied, for a bad
+// token or a buffer under SET_COOKIE_MAX.
+inline bool formatSetCookie(const char* token, char* out, size_t cap) {
+  if (!out || cap == 0) return false;
+  out[0] = 0;
+  if (!validToken(token) || cap < SET_COOKIE_MAX) return false;
+  char* p = out;
+  const char* parts[] = {SESSION_COOKIE, "=", token, "; Path=/; HttpOnly; SameSite=Strict; Max-Age=900"};
+  for (const char* part : parts) {
+    const size_t n = strlen(part);
+    memcpy(p, part, n);
+    p += n;
+  }
+  *p = 0;
+  return true;
+}
+
+// One unlocked client at a time, bound to its IPv4 address and a random token it presents as a cookie.
+struct Session {
+  bool active = false;
+  uint32_t ip = 0;
+  uint32_t openedMs = 0;
+  char token[TOKEN_BUF] = {0};
+  // Closes the session once expiry is seen, so a counter wrap cannot revive it.
+  void expire(uint32_t now) {
+    if (active && static_cast<uint32_t>(now - openedMs) >= SESSION_MS) close();
+  }
+  // Locked unless address and token both match; an empty or missing token never matches.
+  bool unlocked(uint32_t clientIp, const char* presented, uint32_t now) {
+    expire(now);
+    return active && clientIp != 0 && ip == clientIp &&  // 0 is a non-IPv4 client, never matches
+           presented && presented[0] && token[0] && secretsEqual(token, presented);
+  }
+  // Refuses address 0 (IPv6 clients map to it) and a malformed token. A new session replaces the old one.
+  void open(uint32_t clientIp, const char* newToken, uint32_t now) {
+    if (clientIp == 0 || !validToken(newToken)) return;
+    active = true; ip = clientIp; openedMs = now;
+    memcpy(token, newToken, TOKEN_BUF);
+  }
+  void touch(uint32_t now) { if (active) openedMs = now; }  // extends an open session
+  void close() { active = false; ip = 0; wipe(token, sizeof(token)); }
+};
 
 // Lifecycle of a unit. Unprovisioned: identity incomplete. Factory: installer configures over the lab LAN.
 // Setup: customer joins the setup AP. Home: station mode with the AP off.
@@ -312,11 +400,6 @@ inline bool stationField(const char* f) {
   return false;
 }
 
-// Zeroes a secret buffer; volatile so the compiler keeps the stores before the buffer goes out of scope.
-inline void wipe(void* p, size_t n) {
-  volatile uint8_t* v = static_cast<volatile uint8_t*>(p);
-  while (n--) *v++ = 0;
-}
 // Wipes a buffer on every return path of the enclosing scope.
 struct WipeOnExit {
   void* p;
@@ -401,6 +484,11 @@ inline bool identityWriteAllowed(Mode m, bool identityComplete, bool pinOk, bool
   if (!pinOk || !identityWriteOpen(m)) return false;
   return m == Mode::Factory || !identityComplete || same;
 }
+
+// Protected-file write guard: wsec.json is written only while the in-memory identity (PIN, update
+// password, AP password, AP name) is complete. A failed or partial load leaves blanks in memory; writing
+// them would destroy the stored identity. identityComplete: kiteIdentityComplete().
+inline bool wsecWriteAllowed(bool identityComplete) { return identityComplete; }
 
 // USB factory finish: factory, a pending journal, or an already completed handoff (no-op).
 inline bool finishOpen(Mode m) { return m == Mode::Factory || m == Mode::Finishing || m == Mode::Setup; }

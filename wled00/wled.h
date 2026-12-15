@@ -557,7 +557,7 @@ WLED_GLOBAL char settingsPIN[KiteAccess::PIN_LENGTH + 1] _INIT("");  // PIN for 
 WLED_GLOBAL KiteAccess::Lockout pinLockout;
 WLED_GLOBAL KiteAccess::Lockout otaLockout;
 WLED_GLOBAL KiteAccess::Session pinSession;
-inline bool kiteUnlocked(uint32_t clientIp) { return clientIp != 0 && pinSession.unlocked(clientIp, millis()); }  // 0 = non-IPv4 client
+inline bool kiteUnlocked(uint32_t clientIp, const char* token) { return clientIp != 0 && pinSession.unlocked(clientIp, token, millis()); }  // 0 = non-IPv4 client
 WLED_GLOBAL unsigned long lastEditTime _INIT(0);
 WLED_GLOBAL KiteAccess::Mode kiteMode _INIT(KiteAccess::Mode::None);  // persisted lifecycle mode, loaded with the config
 

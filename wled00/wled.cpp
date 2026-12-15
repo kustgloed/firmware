@@ -200,7 +200,7 @@ void WLED::loop()
   }
 
   // 15min PIN time-out
-  if (pinSession.active && !pinSession.unlocked(pinSession.ip, millis())) pinSession.close();
+  pinSession.expire(millis());  // wipes the token with the session
 
    // free memory and reconnect WiFi to clear stale allocations if heap is too low for too long, check once every 5s
   if ((uint16_t)(millis() - heapTime) > 5000) {

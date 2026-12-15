@@ -94,9 +94,37 @@ static bool viaSetupAp(AsyncWebServerRequest *request) {
   return apActive && request->client()->localIP() == ap && inSubnet(request->client()->remoteIP(), ap, softApMask());
 }
 
+// Session token the request presents in its Cookie header; out stays empty when there is none.
+static void requestToken(AsyncWebServerRequest *request, char (&out)[KiteAccess::TOKEN_BUF]) {
+  out[0] = 0;
+  const AsyncWebHeader *header = request->getHeader(F("Cookie"));
+  if (header) KiteAccess::cookieValue(header->value().c_str(), KiteAccess::SESSION_COOKIE, out, sizeof(out));
+}
+
+// True when this request comes from the session holder: same address and the session cookie token.
+static bool requestUnlocked(AsyncWebServerRequest *request) {
+  char token[KiteAccess::TOKEN_BUF];
+  requestToken(request, token);
+  const bool ok = kiteUnlocked(request->client()->remoteIP(), token);
+  KiteAccess::wipe(token, sizeof(token));
+  return ok;
+}
+
+// Adds the session cookie to a response. Call only for a request that has just opened the session.
+static void addSessionCookie(AsyncWebServerResponse *response) {
+  char cookie[KiteAccess::SET_COOKIE_MAX];
+  if (!KiteAccess::formatSetCookie(pinSession.token, cookie, sizeof(cookie))) return;
+  response->addHeader(F("Set-Cookie"), cookie);
+  KiteAccess::wipe(cookie, sizeof(cookie));
+}
+
 // Local access rule for this client in the current device state (see KiteAccess::allowed).
+// pinOpened: this request has just presented the correct PIN, so it counts as unlocked.
+static bool permitted(AsyncWebServerRequest *request, KiteAccess::Endpoint endpoint, bool otaOk, bool pinOpened) {
+  return KiteAccess::allowed(kiteDeviceState(), endpoint, pinOpened || requestUnlocked(request), otaOk, viaSetupAp(request));
+}
 bool kitePermitted(AsyncWebServerRequest *request, KiteAccess::Endpoint endpoint, bool otaOk) {
-  return KiteAccess::allowed(kiteDeviceState(), endpoint, kiteUnlocked(request->client()->remoteIP()), otaOk, viaSetupAp(request));
+  return permitted(request, endpoint, otaOk, false);
 }
 
 // One fixed reply for every refusal; it names no secret, field or state.
@@ -170,13 +198,15 @@ static bool handleIfNoneMatchCacheHeader(AsyncWebServerRequest *request, int cod
  * @param len Length of the content
  * @param gzip Optional. Defaults to true. If false, the gzip header will not be added.
  * @param eTagSuffix Optional. Defaults to 0. A suffix that will be added to the ETag header. This can be used to invalidate the cache for a specific page.
+ * @param sessionCookie Optional. Defaults to false. True when this request just opened the PIN session: the reply carries the session cookie.
  */
-static void handleStaticContent(AsyncWebServerRequest *request, const String &path, int code, const String &contentType, const uint8_t *content, size_t len, bool gzip = true, uint16_t eTagSuffix = 0) {
+static void handleStaticContent(AsyncWebServerRequest *request, const String &path, int code, const String &contentType, const uint8_t *content, size_t len, bool gzip = true, uint16_t eTagSuffix = 0, bool sessionCookie = false) {
   if (path != "" && handleFileRead(request, path)) return;
-  if (handleIfNoneMatchCacheHeader(request, code, eTagSuffix)) return;
+  if (!sessionCookie && handleIfNoneMatchCacheHeader(request, code, eTagSuffix)) return;  // a 304 would drop the cookie
   AsyncWebServerResponse *response = request->beginResponse_P(code, contentType, content, len);
   if (gzip) response->addHeader(FPSTR(s_content_enc), F("gzip"));
   setStaticContentCacheHeaders(response, code, eTagSuffix);
+  if (sessionCookie) addSessionCookie(response);
   request->send(response);
 }
 
@@ -585,8 +615,8 @@ void initServer()
       serveJsonError(request, 400, ERR_JSON);
       return;
     }
-    if (root.containsKey("pin")) checkSettingsPIN(root["pin"].as<const char*>(), request->client()->remoteIP());
-    if (!kitePermitted(request, KiteAccess::Endpoint::General)) {  // before any state or config change
+    const bool pinOpened = root.containsKey("pin") && checkSettingsPIN(root["pin"].as<const char*>(), request->client()->remoteIP());
+    if (!permitted(request, KiteAccess::Endpoint::General, false, pinOpened)) {  // before any state or config change
       releaseJSONBufferLock();
       refuse(request);
       return;
@@ -616,13 +646,17 @@ void initServer()
         // publish state to MQTT as requested in wled#4643 even if only WS response selected
         publishMqtt();
         #endif
-        serveJson(request);
-        return; //if JSON contains "v"
+        if (!pinOpened) {  // a PIN request answers success only, so the cookie reaches the client
+          serveJson(request);
+          return; //if JSON contains "v"
+        }
       } else {
         configNeedsWrite = true; //Save new settings to FS
       }
     }
-    request->send(200, CONTENT_TYPE_JSON, F("{\"success\":true}"));
+    AsyncWebServerResponse *response = request->beginResponse(200, CONTENT_TYPE_JSON, F("{\"success\":true}"));
+    if (pinOpened) addSessionCookie(response);
+    request->send(response);
   }, JSON_BUFFER_SIZE);
   // JSON writes exist for the factory installer only; other states never buffer the body
   handler->setFilter([](AsyncWebServerRequest *request) { return kiteDeviceState() == KiteAccess::DeviceState::Factory; });
@@ -922,6 +956,7 @@ void serveSettings(AsyncWebServerRequest* request, bool post) {
   if (subPage == SUBPAGE_WIFI && wifiLock && otaLock) { refuse(request); return; }
   // AI: end
 
+  bool pinForm = false;
   if (post) { //settings/set POST request, saving
     IPAddress client = request->client()->remoteIP();
     if (!inLocalSubnet(client)) { // includes same subnet check
@@ -929,6 +964,7 @@ void serveSettings(AsyncWebServerRequest* request, bool post) {
       return;
     }
     // AI: below section was generated by an AI
+    pinForm = subPage == SUBPAGE_PINREQ;
     const bool applied = handleSettingsSet(request, subPage);
     if (subPage == SUBPAGE_PINREQ && !applied) {  // wrong PIN, same reply as the lockout above
       serveMessage(request, 401, FPSTR(s_accessdenied), FPSTR(s_redirecting), 3);
@@ -999,6 +1035,7 @@ void serveSettings(AsyncWebServerRequest* request, bool post) {
   }
 
   int code = 200;
+  const bool sessionCookie = post && pinForm;  // only reached after a correct PIN: hand out the token
   String contentType = FPSTR(CONTENT_TYPE_HTML);
   const uint8_t* content;
   size_t len;
@@ -1017,6 +1054,7 @@ void serveSettings(AsyncWebServerRequest* request, bool post) {
 #ifndef WLED_DISABLE_OTA
     case SUBPAGE_UPDATE  :  content = PAGE_update;        len = PAGE_update_length;
       #ifdef ARDUINO_ARCH_ESP32
+      // A revert after a PIN form reboots the unit, which ends the session: no cookie is needed in this reply.
       if (request->hasArg(F("revert")) && inLocalSubnet(request->client()->remoteIP()) && Update.canRollBack()) {
         doReboot = Update.rollBack();
         if (doReboot) {
@@ -1034,7 +1072,7 @@ void serveSettings(AsyncWebServerRequest* request, bool post) {
 #endif
     case SUBPAGE_PINS    :  content = PAGE_settings_pininfo; len = PAGE_settings_pininfo_length; break;
     case SUBPAGE_LOCK    : {
-      if (kiteUnlocked(request->client()->remoteIP())) pinSession.close();  // only the session holder can lock
+      if (requestUnlocked(request)) pinSession.close();  // only the session holder can lock
       serveMessage(request, 200, F("Settings locked"), FPSTR(s_redirecting), 1);
       return;
     }
@@ -1044,5 +1082,5 @@ void serveSettings(AsyncWebServerRequest* request, bool post) {
     case SUBPAGE_WELCOME :  content = PAGE_welcome;       len = PAGE_welcome_length;       break;
     default:                content = PAGE_settings;      len = PAGE_settings_length;      break;
   }
-  handleStaticContent(request, "", code, contentType, content, len);
+  handleStaticContent(request, "", code, contentType, content, len, true, 0, sessionCookie);
 }
