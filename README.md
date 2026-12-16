@@ -35,11 +35,20 @@ access after flashing.
 
 `kite_c3` polls `GET /device/render` over verified HTTPS, one request per poll,
 and decodes the protobuf response from the connection. It uses its own
-partition table, `tools/partitions-kite-c3.csv`, with two OTA slots of 1.875 MiB and a
-192 KiB filesystem. The table cannot change over OTA. Existing C3
-controllers need one USB reflash, which wipes presets and `cfg.json`.
-Judge the image size by the real `firmware.bin` size against the
-1,966,080-byte slot, not by the PlatformIO "Flash used" figure.
+partition table, `tools/partitions-kite-c3.csv`, with two OTA slots of 0x1E1000
+(1,970,176) bytes and a 124 KiB filesystem. The table cannot change over OTA. Existing C3
+controllers need one USB reflash with a full erase, which wipes presets and `cfg.json`.
+Judge the image size by the real `firmware.bin` size, not by the PlatformIO "Flash used" figure.
+In the normal build the unsigned image must be at most 1,970,176 bytes (the slot size).
+A hardened build (secure boot, `tools/secure-boot/`) pads `firmware.bin` to a multiple of 64 KiB
+and adds a 4 KiB signature sector, so the image before padding must be at most 1,966,080 bytes
+(signed size 1,970,176 bytes). Measure the headroom from the size before padding; the padded file
+is always 1,966,080 bytes or a smaller multiple of 64 KiB:
+
+```sh
+python ~/.platformio/packages/tool-esptoolpy/esptool.py --chip esp32c3 elf2image --flash-mode dio \
+  --flash-freq 80m --flash-size 4MB -o /tmp/pre.bin .pio/build/kite_c3/firmware.elf && wc -c < /tmp/pre.bin
+```
 
 ## Release build check
 

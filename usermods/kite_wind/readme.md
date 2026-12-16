@@ -15,7 +15,7 @@ If PlatformIO needs a different Python version, install it in a virtual environm
 
 Building alone does not change stored device settings. The LED count, GPIO, strip type and power limit come from the stored WLED configuration.
 
-The `kite_c3` environment targets ESP32-C3 with 4 MB flash. It uses `tools/partitions-kite-c3.csv`: two 1.875 MiB OTA slots and a 192 KiB filesystem. The partition table cannot change over OTA, so an existing C3 controller needs one USB reflash. The reflash wipes presets and `cfg.json`. The environment switches off MQTT, Alexa, Hue sync, infrared, GIF and DMX input. Judge the image size by the real `firmware.bin` against the 1,966,080-byte slot, not by the PlatformIO "Flash used" figure.
+The `kite_c3` environment targets ESP32-C3 with 4 MB flash. It uses `tools/partitions-kite-c3.csv`: two OTA slots of 0x1E1000 (1,970,176) bytes and a 124 KiB filesystem. The partition table cannot change over OTA, so an existing C3 controller needs one USB reflash with a full erase. The reflash wipes presets and `cfg.json`. The environment switches off MQTT, Alexa, Hue sync, infrared, GIF and DMX input. Judge the image size by the real `firmware.bin`, not by the PlatformIO "Flash used" figure. In the normal build the unsigned image must be at most 1,970,176 bytes (the slot size). In a hardened build the padded `firmware.bin` is always a multiple of 64 KiB, so measure headroom from the image size before padding: it must be at most 1,966,080 bytes (signed size 1,970,176 bytes). The command is in the [firmware README](../../README.md#esp32-c3-build).
 
 ## Configure
 

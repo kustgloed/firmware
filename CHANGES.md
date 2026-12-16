@@ -23,13 +23,15 @@ The base is the upstream **development snapshot 17.0.0-devV5**, pinned to
 | `tools/kite-pages-test.js` | Checks the language helpers, the site links with firmware version, the home icon markup, the welcome and hub page, the update page, the root route and the installed version display. Checks the map data route and page, the removed usage report and extra announcement, and the removal of the reset config copy. |
 | `tools/release-check/` | Builds and scans packaged release images in a clean container for all three supported boards. Publishes only the ESP32-C3 images. Passes the commit and its time to the build, checks both in the ESP32-C3 build log, and runs every host test, the notice check and its tests. Rejects an ESP32-C3 release build that allows LAN HTTP. |
 | `tools/release-check/` (radio lock) | Refuses a C3 release build without the radio lock flag. |
+| `tools/release-check/` (test stubs) | Refuses a C3 release build whose log or ELF carries a QEMU test marker (`__wrap_esp_wifi_start`, `qemu_stub`, `ARDUINO_USB_CDC_ON_BOOT=0`, `--wrap=esp_wifi_start`). |
 | `tools/check-notice.py` | Compares the `NOTICE.md` component table with the PlatformIO pins and the vendored folders, refuses unchecked usermods and their dependencies, and lists unverified rows. |
 | `tools/test_check_notice.py` | Tests the notice check. |
-| `tools/test_check_radio.py` | Checks that the release check refuses an unlocked C3 build. |
+| `tools/test_check_radio.py` | Checks that the release check refuses an unlocked C3 build and a build with QEMU test markers. |
 | `tools/run-host-tests.sh` | Builds and runs every firmware host test; the release check calls it. |
 | `tools/run-host-tests.sh` (radio lock) | Runs the radio lock host test. |
 | `tools/partitions-kite-s3.csv` | Supplies the existing ESP32-S3 flash partition layout. |
-| `tools/partitions-kite-c3.csv` | Supplies the ESP32-C3 flash partition layout. |
+| `tools/partitions-kite-c3.csv` | Supplies the ESP32-C3 flash partition layout. Sizes the two OTA slots at 0x1E1000 bytes (a 64 KiB-padded secure-boot image plus its 4 KiB signature sector), moves the second slot to 0x200000 and shrinks the filesystem to 124 KiB at 0x3E1000. |
+| `tools/secure-boot/` | Adds host tools for a hardened build: a bootloader-only ESP-IDF project (secure boot v2, flash encryption in release mode) with its partition table, a PlatformIO post action that re-pads the app for secure boot, a script that checks, signs, verifies and encrypts images, and QEMU scripts (virtual eFuses, serial relay, negative tests) with a QEMU-only test stub that is never released. Holds no keys and touches no chip. |
 | `platformio_override.sample.ini` | Preserves the upstream examples and adds the three Kustgloed board environments. The ESP32-C3 environment runs the firmware version script. It also turns off the socket server. It sets the C3 button default to GPIO9, the controller's physical button, so the recovery gesture reaches it, and serves the welcome page at the root path. Sets a 1500 mA default power limit and a 55% startup brightness (141). A separate developer environment allows LAN HTTP and uses its own release name. The C3 environments set `KITE_MDNS_HTTP_ONLY`. |
 | `platformio_override.sample.ini` (radio lock) | Turns the radio lock on for the ESP32-C3 build. |
 | `VERSION` | Holds the firmware release number. |
