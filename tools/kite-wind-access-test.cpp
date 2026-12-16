@@ -1069,8 +1069,11 @@ static void fuzzBase(const char* const* base, bool withPin) {
         case 0: if (len) m[fuzzNext() % len] = static_cast<uint8_t>(fuzzNext()); break;
         case 1: len = fuzzNext() % (len + 1); break;
         case 2: if (len < sizeof(m)) m[len++] = static_cast<uint8_t>(fuzzNext()); break;
-        case 3: { const size_t at = starts[fuzzNext() % 5];  // nudge a length byte by one
-                  if (at < len) m[at] = static_cast<uint8_t>(m[at] + ((fuzzNext() & 1) ? 1 : -1)); break; }
+        case 3: {
+          const size_t at = starts[fuzzNext() % 5];  // nudge a length byte by one
+          if (at < len) m[at] = static_cast<uint8_t>(m[at] + ((fuzzNext() & 1) ? 1 : -1));
+          break;
+        }
         default: if (len) m[fuzzNext() % len] = odd[fuzzNext() % sizeof(odd)]; break;
       }
     }
