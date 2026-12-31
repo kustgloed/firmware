@@ -32,8 +32,8 @@ Host tools that build a hardened bootloader, sign and encrypt images, and test t
 | File | Purpose |
 | --- | --- |
 | `bootloader/` | Minimal ESP-IDF project that builds only the bootloader (secure boot v2, flash encryption release mode) |
-| `bootloader/partitions.csv` | Partition table for hardened units; `spiffs` carries the `encrypted` flag. Its build output (`bootloader/build/partition_table/partition-table.bin`) is the input of `sign-and-encrypt.sh` and becomes `table-enc.bin` |
-| `build-bootloader.sh` | Fails when `bootloader/partitions.csv` differs from `../partitions-kite-c3.csv` by more than the `encrypted` flag, builds the bootloader in the container and checks that it fits below 0x8000 |
+| `bootloader/partitions.csv` | Partition table for hardened units; `spiffs` carries the `encrypted` flag, the reset staging partition `kitestage` does not yet. Its build output (`bootloader/build/partition_table/partition-table.bin`) is the input of `sign-and-encrypt.sh` and becomes `table-enc.bin` |
+| `build-bootloader.sh` | Fails when `bootloader/partitions.csv` differs from `../partitions-kite-c3.csv` by more than the `encrypted` flag or the `kitestage` row changed, builds the bootloader in the container and checks that it fits below 0x8000 |
 | `pad_app.py` | PlatformIO post action that re-runs `elf2image --secure-pad-v2` |
 | `sign-and-encrypt.sh` | Checks, signs, verifies, encrypts and merges the images into one 4 MB flash image |
 | `qemu/make-efuse.sh` | Burns the planned eFuses into a virtual file and converts it for QEMU |
@@ -138,7 +138,7 @@ The script signs the bootloader and the app, encrypts both and the table with th
 `$T/out/flash.bin`. Each failed check ends the script with a message and a non-zero status:
 
 - The app size is not a multiple of 65536 (not secure padded).
-- The table lacks `app0` at 0x10000 or `app1` at 0x200000 (both 0x1E1000), or `spiffs` is not flagged `encrypted`.
+- The table lacks `app0` at 0x10000 or `app1` at 0x200000 (both 0x1E1000), `kitestage` at 0x1F1000 (0x4000), or `spiffs` is not flagged `encrypted`.
 - The signed bootloader exceeds 0x8000 or the signed app exceeds 0x1E1000 bytes.
 - `espsecure verify_signature --version 2` fails on a signed output.
 

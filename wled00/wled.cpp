@@ -493,7 +493,7 @@ void WLED::setup()
   bool fsinit = false;
   DEBUGFS_PRINTLN(F("Mount FS"));
 #ifdef ARDUINO_ARCH_ESP32
-  fsinit = WLED_FS.begin(true);
+  fsinit = kiteMountAtBoot();  // AI: finish a pending wipe first; formats on a mount failure only without one
 #else
   fsinit = WLED_FS.begin();
 #endif
@@ -569,7 +569,7 @@ void WLED::setup()
 
   #ifndef ESP8266
   WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);
-  WiFi.persistent(true); // storing credentials in NVM fixes boot-up pause as connection is much faster, is disabled after first connection
+  WiFi.persistent(false); // AI: station and access point credentials never enter NVS, also after the driver restarts on a reconnect
   // ESP32 DNS name must be set before the first connection to the DHCP server; otherwise, the default ESP name (such as "esp32s3-267D0C") will be used.
   char hostname[64] = {'\0'};
   getWLEDhostname(hostname, sizeof(hostname), true);   // create DNS name based on mDNS name if set, or fall back to standard WLED server name
@@ -580,7 +580,7 @@ void WLED::setup()
   WiFi.onEvent(WiFiEvent);
   WiFi.mode(WIFI_STA); // enable scanning
   kiteApplyRadioLock();  // AI: before the first scan
-  kiteResumeAtBoot();  // AI: finish a journalled handoff or recovery before any connection, AP or server
+  kiteResumeAtBoot();  // AI: drop unconfirmed setup networks before any connection, AP or server
 
 #if defined(ARDUINO_ARCH_ESP32) && (ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 4, 2))
   // WiFi.setBandMode(WIFI_BAND_MODE_AUTO) can also be used without SOC_WIFI_SUPPORT_5G

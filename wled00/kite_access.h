@@ -288,42 +288,41 @@ inline bool stationLoaded(const char* ssid, const char* pass, const char* defaul
   return ssid && ssid[0] && (!defaultSsid || strcmp(ssid, defaultSsid) != 0);
 }
 
-// A journal resume always rewrites the files (and their backup); an ordinary setup boot only when
-// networks were loaded, e.g. after a cut commit.
+// A journal always rewrites the files (and their backup); an ordinary setup boot only when
+// networks were loaded, e.g. after a cut commit. A journalled boot now wipes the flash instead (kite_wipe.h).
 inline bool clearNeedsWrite(bool journal, bool stationsLoaded) { return journal || stationsLoaded; }
 
 // Removes a file; a missing file is success. Fs: bool exists(path), bool remove(path).
 template <class Fs> bool removeIfPresent(Fs& fs, const char* path) { return !fs.exists(path) || fs.remove(path); }
 
 // Transitions over a Store with: Mode load() (reads storage), bool save(Mode) (durable record write),
-// bool clearStations(bool journal) (memory, and files per clearNeedsWrite), bool eraseProfile()
-// (framework-saved station profile), bool saveStations() (writes the in-memory networks).
-// Identity and unit configuration are never cleared.
+// bool wipeReady() (KiteWipe::preflight: the wipe can complete on this unit), bool clearStations(bool journal)
+// (memory, and files per clearNeedsWrite), bool eraseProfile() (station profile in the driver),
+// bool saveStations() (writes the in-memory networks). The identity is never cleared; the wipe keeps only the factory settings.
 
-// Physical recovery: journal only; the next boot clears the networks. Repeats are no-ops.
+// Physical recovery: journal only; the next boot wipes the flash (kite_wipe.h) before the radio starts.
+// Refused, with nothing changed, when the wipe could not complete. Repeats are no-ops.
 template <class Store> bool requestRecovery(Store& s) {
   const Mode m = s.load();
   if (m == Mode::Resetting) return true;
   if (m != Mode::Setup && m != Mode::Home) return false;
-  return s.save(Mode::Resetting);
+  return s.wipeReady() && s.save(Mode::Resetting);
 }
 
-// Factory handoff: journal only; the next boot clears the lab network. A repeated finish is a no-op.
+// Factory handoff: journal only, with the same check and wipe. A repeated finish is a no-op.
 template <class Store> bool requestFactoryFinish(Store& s) {
   const Mode m = s.load();
   if (m == Mode::Finishing || m == Mode::Setup) return true;
   if (m != Mode::Factory) return false;
-  return s.save(Mode::Finishing);
+  return s.wipeReady() && s.save(Mode::Finishing);
 }
 
-// Boot, before any network starts: completes a journalled transition and drops unconfirmed setup
-// candidates. On a failed write the journal stays (closed) and the next boot retries. Returns the mode.
+// Boot, after the wipe and before any network starts: drops unconfirmed setup candidates. A journalled
+// mode never passes here as open: only the completed wipe stores setup. Returns the mode.
 template <class Store> Mode resumeAtBoot(Store& s) {
   const Mode m = s.load();
-  if (m != Mode::Finishing && m != Mode::Resetting && m != Mode::Setup) return m;
-  const bool cleared = s.clearStations(m != Mode::Setup) && s.eraseProfile();
-  if (m == Mode::Setup) return m;
-  return cleared && s.save(Mode::Setup) ? Mode::Setup : m;
+  if (m == Mode::Setup && s.clearStations(false)) s.eraseProfile();
+  return m;
 }
 
 // Setup success: stores the candidate, then the record; a cut before the record leaves setup.

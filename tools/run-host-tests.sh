@@ -18,6 +18,8 @@ for t in "${plain[@]}"; do
   c++ "${flags[@]}" "tools/kite-wind-$t-test.cpp" -o "$out/$t"
   "$out/$t"
 done
+c++ "${flags[@]}" -O2 tools/kite-wind-wipe-test.cpp -o "$out/wipe"  # optimized: thousands of simulated boots
+"$out/wipe"
 c++ "${flags[@]}" -DKITE_BUILD_EPOCH=1795000000 -DKITE_TEST_FLOOR=1795000000 \
   tools/kite-wind-cert-test.cpp -o "$out/cert-floor"
 "$out/cert-floor"

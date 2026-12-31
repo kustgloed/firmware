@@ -486,6 +486,9 @@ inline bool kiteStationAllowed() { return KiteAccess::stationAllowed(kiteDeviceS
 // lifecycle transitions (cfg.cpp); the requests journal and need a reboot to complete
 bool kiteSaveMode(KiteAccess::Mode mode);
 void kiteResumeAtBoot();
+// flash wipe behind recovery and factory finish (kite_wipe.cpp)
+bool kiteMountAtBoot();  // mounts the filesystem after completing a pending wipe; halts when it cannot complete
+bool kiteWipeReady();    // the wipe can complete on this unit; changes nothing
 bool kiteCommitHome();
 bool kiteRequestRecovery();
 bool kiteRequestFactoryFinish();

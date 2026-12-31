@@ -19,6 +19,7 @@ hardened="$here/bootloader/partitions.csv"
 [ -f "$normal" ] && [ -f "$hardened" ] || die "partition CSV not found"
 diff <(norm "$normal") <(norm "$hardened") >/dev/null \
   || die "bootloader/partitions.csv differs from tools/partitions-kite-c3.csv by more than the encrypted flag"
+norm "$normal" | grep -qx 'kitestage,data,undefined,0x1f1000,0x4000' || die "the kitestage row is missing or changed"
 grep -Eq '^spiffs,.*,[[:space:]]*encrypted[[:space:]]*$' "$hardened" || die "the spiffs row is not flagged encrypted"
 echo "partition CSVs match (only the spiffs encrypted flag differs)"
 

@@ -1501,10 +1501,11 @@ bool serializeConfigSec() {
   return ok;
 }
 
-// Storage for the lifecycle transitions in kite_access.h; identity and unit configuration are kept.
+// Storage for the lifecycle transitions in kite_access.h; the identity is kept.
 struct KiteStore {
   KiteAccess::Mode load() { return readKiteMode(); }
   bool save(KiteAccess::Mode mode) { return kiteSaveMode(mode); }
+  bool wipeReady() { return kiteWipeReady(); }
   // Drops every home network with its static addresses. When files may hold networks (journal, or
   // networks loaded on a setup boot) it also resets the DNS server, deletes the reset copy, rewrites
   // the config and refreshes its backup so the old networks do not survive there either.
@@ -1523,7 +1524,7 @@ struct KiteStore {
   #ifdef ARDUINO_ARCH_ESP32
     wifi_config_t empty;
     memset(&empty, 0, sizeof(empty));
-    return esp_wifi_set_config(WIFI_IF_STA, &empty) == ESP_OK;  // flash storage is still selected at boot
+    return esp_wifi_set_config(WIFI_IF_STA, &empty) == ESP_OK;  // RAM storage: clears what the driver loaded at start
   #else
     return true;  // ESP8266 runs with WiFi.persistent(false)
   #endif

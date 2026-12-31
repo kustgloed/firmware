@@ -36,8 +36,11 @@ access after flashing.
 `kite_c3` polls `GET /device/render` over verified HTTPS, one request per poll,
 and decodes the protobuf response from the connection. It uses its own
 partition table, `tools/partitions-kite-c3.csv`, with two OTA slots of 0x1E1000
-(1,970,176) bytes and a 124 KiB filesystem. The table cannot change over OTA. Existing C3
-controllers need one USB reflash with a full erase, which wipes presets and `cfg.json`.
+(1,970,176) bytes, a 124 KiB filesystem and a 16 KiB staging partition for the reset wipe. The table
+cannot change over OTA. Existing C3 controllers need one USB reflash with a full erase, which wipes
+presets and `cfg.json`. A controller that gets this firmware over OTA keeps its old table, and its
+button reset is refused until that reflash. The reset keeps the identity and a fixed list of factory
+settings; every other setting returns to its default. See [reset wipe](usermods/kite_wind/readme.md#reset-wipe).
 Judge the image size by the real `firmware.bin` size, not by the PlatformIO "Flash used" figure.
 In the normal build the unsigned image must be at most 1,970,176 bytes (the slot size).
 A hardened build (secure boot, `tools/secure-boot/`) pads `firmware.bin` to a multiple of 64 KiB

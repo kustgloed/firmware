@@ -537,6 +537,7 @@ struct FakeStore {
   bool ramStations;
   int writes = 0;
   bool failClear = false, failErase = false;  // one-off faults without a power cut
+  bool ready = true;  // KiteWipe::preflight() result
   FakeStore(Disk& d, int limit = -1) : disk(d), writesLeft(limit), ramStations(d.stations) {}
   bool write() {
     if (writesLeft == 0) return false;
@@ -545,6 +546,7 @@ struct FakeStore {
     return true;
   }
   Mode load() { return disk.mode; }  // reload from storage at every boundary
+  bool wipeReady() { return ready; }
   bool save(Mode m) { if (!write()) return false; disk.mode = m; return true; }
   bool clearStations(bool journal) {  // like the firmware: rewrites only when clearNeedsWrite()
     ramStations = false;
@@ -566,8 +568,13 @@ struct FakeStore {
 
 static Disk homeDisk() { Disk d; d.mode = Mode::Home; d.stations = true; d.profile = true; return d; }
 
-// Reboot: a fresh store over the same disk resumes any journalled transition.
-static Mode reboot(Disk& d) { FakeStore s(d); return resumeAtBoot(s); }
+// Reboot: the wipe (its power cuts are checked in kite-wind-wipe-test.cpp) completes a journalled
+// transition before a fresh store over the same disk resumes.
+static Mode reboot(Disk& d) {
+  if (d.mode == Mode::Finishing || d.mode == Mode::Resetting) { d.stations = d.secPass = d.profile = false; d.mode = Mode::Setup; }
+  FakeStore s(d);
+  return resumeAtBoot(s);
+}
 
 // Temporary-file replacement over a fake record: the old record must survive every failed step.
 struct FakeFiles {
@@ -607,9 +614,6 @@ static void testClearNeedsWrite() {
   assert(stationLoaded("Home", "", "Your_Network"));
   assert(stationLoaded("", "secret00", "Your_Network") && stationLoaded("Your_Network", "secret00", "Your_Network"));
   assert(!stationLoaded(nullptr, nullptr, "Your_Network") && stationLoaded(nullptr, "x", nullptr));
-  Disk r = homeDisk(); r.mode = Mode::Resetting; r.stations = false;
-  FakeStore rs(r);
-  assert(resumeAtBoot(rs) == Mode::Setup && rs.writes == 3);  // clear, erase and record
 }
 
 // Files for removeIfPresent(): one file that may exist and may refuse removal.
@@ -775,21 +779,31 @@ static void testRecoveryReset() {
       assert(reboot(d) == Mode::Setup && !d.stations);  // second reboot
     }
   }
-  // A one-off clear or erase failure (no power cut) keeps the journal: setup is not saved over it.
-  for (int fault = 0; fault < 2; fault++) {
+  // A journal the wipe did not complete never turns into setup here: nothing is written, the unit is closed.
+  for (Mode m : {Mode::Resetting, Mode::Finishing}) {
     Disk d = homeDisk();
-    d.mode = Mode::Resetting;
+    d.mode = m;
+    FakeStore s(d);
+    assert(resumeAtBoot(s) == m && d.mode == m && s.writes == 0 && d.stations);
+    assert(deviceState(true, d.mode) == DeviceState::Unprovisioned && !identityWriteOpen(d.mode));
+  }
+  // A one-off clear or erase failure on a setup boot leaves setup as it is.
+  for (int fault = 0; fault < 2; fault++) {
+    Disk d; d.mode = Mode::Setup; d.stations = true; d.profile = true;
     FakeStore s(d);
     (fault ? s.failErase : s.failClear) = true;
-    assert(resumeAtBoot(s) == Mode::Resetting && d.mode == Mode::Resetting);
-    assert(deviceState(true, d.mode) == DeviceState::Unprovisioned);  // closed until it completes
-    assert(reboot(d) == Mode::Setup && !d.stations && !d.profile);     // the next boot finishes it
+    assert(resumeAtBoot(s) == Mode::Setup && d.mode == Mode::Setup && d.profile);
+    assert(reboot(d) == Mode::Setup && !d.stations && !d.profile);
   }
-  {
-    Disk d; d.mode = Mode::Finishing; d.stations = true; d.profile = true;
+  // Without room for the staged copy, or without its partition, nothing is journalled and nothing changes.
+  for (Mode m : {Mode::Home, Mode::Setup, Mode::Factory}) {
+    Disk d = homeDisk(); d.mode = m;
     FakeStore s(d);
-    s.failErase = true;
-    assert(resumeAtBoot(s) == Mode::Finishing && d.mode == Mode::Finishing);
+    s.ready = false;
+    assert(!(m == Mode::Factory ? requestFactoryFinish(s) : requestRecovery(s)));
+    assert(d.mode == m && d.stations && s.writes == 0 && reboot(d) == m);
+    FakeStore again(d);  // the next request can succeed
+    assert(m == Mode::Factory ? requestFactoryFinish(again) : requestRecovery(again));
   }
   // Repeated releases: an existing journal or setup mode is not written again.
   Disk d = homeDisk();

@@ -15,7 +15,7 @@ If PlatformIO needs a different Python version, install it in a virtual environm
 
 Building alone does not change stored device settings. The LED count, GPIO, strip type and power limit come from the stored WLED configuration.
 
-The `kite_c3` environment targets ESP32-C3 with 4 MB flash. It uses `tools/partitions-kite-c3.csv`: two OTA slots of 0x1E1000 (1,970,176) bytes and a 124 KiB filesystem. The partition table cannot change over OTA, so an existing C3 controller needs one USB reflash with a full erase. The reflash wipes presets and `cfg.json`. The environment switches off MQTT, Alexa, Hue sync, infrared, GIF and DMX input. Judge the image size by the real `firmware.bin`, not by the PlatformIO "Flash used" figure. In the normal build the unsigned image must be at most 1,970,176 bytes (the slot size). In a hardened build the padded `firmware.bin` is always a multiple of 64 KiB, so measure headroom from the image size before padding: it must be at most 1,966,080 bytes (signed size 1,970,176 bytes). The command is in the [firmware README](../../README.md#esp32-c3-build).
+The `kite_c3` environment targets ESP32-C3 with 4 MB flash. It uses `tools/partitions-kite-c3.csv`: two OTA slots of 0x1E1000 (1,970,176) bytes, a 124 KiB filesystem and the 16 KiB staging partition `kitestage` for the [reset wipe](#reset-wipe). The partition table cannot change over OTA, so an existing C3 controller needs one USB reflash with a full erase. The reflash wipes presets and `cfg.json`. The environment switches off MQTT, Alexa, Hue sync, infrared, GIF and DMX input. Judge the image size by the real `firmware.bin`, not by the PlatformIO "Flash used" figure. In the normal build the unsigned image must be at most 1,970,176 bytes (the slot size). In a hardened build the padded `firmware.bin` is always a multiple of 64 KiB, so measure headroom from the image size before padding: it must be at most 1,966,080 bytes (signed size 1,970,176 bytes). The command is in the [firmware README](../../README.md#esp32-c3-build).
 
 ## Configure
 
@@ -109,6 +109,48 @@ Setup and network faults take priority. Otherwise the latest error remains until
 | `rejected` | Rejected responses since boot |
 
 The info panel (`/json/info`, section `u`) reports `Kite wind` (state text and lamp count), `Kite LED capacity` (segment zero without pixel 0), `Kite system blink code`, `Wind data age` (after a success), `Kite lamp test` (seconds left) and `Kite successful polls`. C3 and S3 builds also report `Kite TLS errors`, `Kite worker stack free` (bytes) and `Kite min internal heap` (bytes).
+
+## Reset wipe
+
+A button hold of at least 10 seconds, or the USB factory finish, stores a journal record and restarts the controller. The next boot completes the wipe before the radio starts:
+
+1. Build new files from the identity (device key, PIN, passwords, setup name) and the factory settings below, and write them to `kitestage`. A header with a SHA-256 digest is written last.
+2. Erase the NVS partition and the whole filesystem partition, and check with raw reads that both are blank.
+3. Format the filesystem, write the files, and compare them with the copy.
+4. Erase `kitestage` and continue in setup mode.
+
+Only these settings are kept, each as a checked number or server address. No file is copied:
+
+| Setting | Accepted |
+| --- | --- |
+| LED output: data pin | 0, 1, 3-7 or 10, one output |
+| LED output: strip type, color order | the installer's strip types, 0-5 |
+| LED output: mA per LED, limit per output, total limit | 1-255, 1-65000, 1-65000 |
+| LED count | 52, from pixel 0 |
+| Server host and port | an address with a dot that this build may poll (port 443 in release builds) |
+| Startup preset slot | 1-250, else 1 |
+| Startup preset brightness | 1-255 from the preset named `KiteWind installer`, else 141 |
+
+The startup preset is written new, and the usermod is switched on. Everything else returns to the build defaults: location, time zone, time server, names, networks, addresses, DNS, remotes, buttons, timers, other presets and unknown settings. The default time server is `ntp.time.nl` and button 0 is GPIO9; the `kite_c3` build fails with other defaults. The `.local` name comes from the setup name again.
+
+- After a power cut the next boot starts again from the copy. An incomplete copy is never used.
+- All settings come from `cfg.json`. When that file is unreadable, or a required setting is missing or not accepted, all of them come from its backup `bkp.cfg.json`, after the same checks. The two files are never mixed, and the backup is never copied. The startup preset uses the slot of the chosen file.
+- The backup is normally one save older than `cfg.json`, so it can hold an earlier current limit, data pin, strip type or color order. The checks accept only the ranges above; they cannot tell which value fits the connected strip.
+- The server check accepts any address that this build may poll, not one fixed name. Only a factory unit, unlocked with its PIN, accepts another server; after the handoff no interface changes it.
+- The request is refused, and nothing changes, when the partition is missing, the copy does not fit, the identity is incomplete, or neither file passes the checks. Run the installer before the factory finish.
+- Only `kite_c3` has the partition. Other builds, and a controller that still has the old table after an OTA update, refuse the button reset and the factory finish. The new table needs a USB reflash with a full erase.
+- After three failed attempts, crashes included, the controller stops: the firmware starts no radio and no web server and answers no USB command. The USB port of the chip still appears on a computer, boot messages can appear, and the ROM download mode still works. A power cycle allows three more attempts. If it never completes, the controller needs a USB reinstall.
+- Other files, such as LED maps and custom palettes, are not kept.
+- The identity stays on the controller by design. `kitestage` is not encrypted. During the wipe it holds the only copy.
+- Wi-Fi credentials stay out of NVS: the driver keeps them in memory only.
+
+### When a reset is refused
+
+- **What the user sees:** nothing special. The map does not restart, a map in use at home shows no setup network, and the lamps and the status lamp go on as before. No blink code reports a refused reset. The USB factory finish answers with the general error, and the unit stays in factory state.
+- **What happened to the data:** nothing was erased. Any saved home network, its password and all settings are still on the controller. Do not treat such a unit as erased, for example before it goes to another person.
+- **What to do:** hold the button again for at least 10 seconds and release it with the power on. If the map still does not restart, the manufacturer must reinstall it over USB with a full erase.
+
+The host test simulates power cuts and flash faults. The wipe has not been checked on a controller yet.
 
 ## Map data
 
