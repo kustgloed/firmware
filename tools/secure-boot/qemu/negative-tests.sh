@@ -15,6 +15,9 @@
 # Per case: image in WORKDIR/bad, own eFuse copy, serial log in WORKDIR/logs/NAME.log. Keys are never printed.
 # Throwaway test keys only. Intermediate files in WORKDIR/bad (including a generated private key) are removed on exit.
 set -euo pipefail
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/guard.sh"
+no_chip "$@"
+sealed_container
 w=$1 cw=${2:-/scratch/neg}
 sb="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 py="${PY:-python3}" keys="${KEYS:-$w/keys}" marker="${MARKER:-Ada}" secs="${SECS:-30}" boot_secs="${BOOT_SECS:-60}"

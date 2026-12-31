@@ -4,7 +4,9 @@
 // QEMU test build only: QEMU emulates no Wi-Fi radio, so esp_wifi_start() would assert in the PHY.
 // The linker wraps it to a no-op so the rest of the firmware (flash, file system, console) can run.
 // Never part of a release build.
-int __wrap_esp_wifi_start(void) { return 0; }
+// The encryption test build links qemu_stub_feed.cpp, which starts its test driver here.
+__attribute__((weak)) void qemu_stub_feed_start(void) {}
+int __wrap_esp_wifi_start(void) { qemu_stub_feed_start(); return 0; }
 
 // QEMU emulates no RMT transmitter: the LED driver then logs a flush timeout on every frame, and these lines
 // split the Improv replies on the shared console. Drop all IDF log output in this test build.

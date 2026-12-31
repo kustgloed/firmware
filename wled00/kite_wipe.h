@@ -242,6 +242,17 @@ template <class Hw> bool regionBlank(Hw& hw, Region r, bool& blank) {
   return true;
 }
 
+// Encryption that ran over the erased partition leaves ciphertext which reads back as 0xFF: no copy either.
+template <class Hw> bool stageReadsBlank(Hw& hw, bool& blank) {
+  uint8_t buf[256];
+  blank = true;
+  for (size_t at = 0; at < hw.size(Region::Stage) && blank; at += sizeof(buf)) {
+    if (!hw.readStage(at, buf, sizeof(buf))) return false;
+    for (uint8_t b : buf) blank &= b == 0xFF;
+  }
+  return true;
+}
+
 // Erases a region from its first sector on and proves it with raw reads. The stage header goes first.
 template <class Hw> bool eraseRegion(Hw& hw, Region r) {
   if (hw.size(r) == 0) return false;
@@ -264,6 +275,7 @@ template <class Hw> StageState inspectStage(Hw& hw, Header& h, const Buffer& pay
   if (!payload.get()) return StageState::Unreadable;
   bool blank = false;
   if (!regionBlank(hw, Region::Stage, blank)) return StageState::Unreadable;
+  if (!blank && !stageReadsBlank(hw, blank)) return StageState::Unreadable;
   if (blank) return StageState::Blank;
   if (!hw.readStage(0, reinterpret_cast<uint8_t*>(&h), sizeof(h))) return StageState::Unreadable;
   if (h.magic != MAGIC || h.version != FORMAT_VERSION || h.fileCount != STAGED_FILES) return StageState::Dirty;

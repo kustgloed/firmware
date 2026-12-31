@@ -9,6 +9,8 @@
 # Refuses to continue when the app is not secure padded, the table is not the expected layout, a signed image
 # does not fit its slot, or a signature does not verify.
 set -euo pipefail
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/guard.sh"
+no_chip "$@"
 sign_key=$1 flash_key=$2 boot=$3 app=$4 table=$5 out=$6
 py="${PY:-python3}"
 die() { echo "sign-and-encrypt: $*" >&2; exit 1; }
@@ -17,7 +19,7 @@ size() { wc -c < "$1" | tr -d ' '; }
 # The app must be secure padded (a multiple of 64 KiB) before signing.
 [ "$(( $(size "$app") % 65536 ))" -eq 0 ] || die "the app size is not a multiple of 65536 (build with secure padding, pad_app.py)"
 # The table must be the hardened layout: OTA slots at 0x10000 and 0x200000, 0x1E1000 each, the reset staging
-# partition kitestage at 0x1F1000 (0x4000), encrypted spiffs.
+# partition kitestage at 0x1F1000 (0x4000), kitestage and spiffs encrypted.
 "$py" - "$table" <<'PY' || die "the partition table is not the expected hardened layout"
 import struct
 import sys
@@ -31,13 +33,13 @@ for pos in range(0, len(data) - 31, 32):
         break
     found[(ptype, subtype)] = (offset, size, flags)
     if name.rstrip(b"\0") == b"kitestage":
-        stage = (ptype, subtype, offset, size)
+        stage = (ptype, subtype, offset, size, flags)
 want = {(0, 0x10): (0x10000, 0x1E1000), (0, 0x11): (0x200000, 0x1E1000)}
 for key, (offset, size) in want.items():
     if found.get(key, (None, None))[:2] != (offset, size):
         sys.exit(f"app slot {key[1]:#x} is not {offset:#x}/{size:#x}")
-if stage != (1, 0x06, 0x1F1000, 0x4000):
-    sys.exit("kitestage partition is missing or not 0x1f1000/0x4000")
+if stage != (1, 0x06, 0x1F1000, 0x4000, 1):
+    sys.exit("kitestage partition is missing, not 0x1f1000/0x4000 or not flagged encrypted")
 if not found.get((1, 0x82), (0, 0, 0))[2] & 1:
     sys.exit("spiffs partition is missing or not flagged encrypted")
 PY

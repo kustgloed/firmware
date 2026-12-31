@@ -14,6 +14,9 @@
 # the firmware never exits) or exited cleanly; otherwise QEMU's status with its stderr tail. negative-tests.sh
 # calls this with "|| true" on purpose and judges each case from the serial log, never from this status.
 set -euo pipefail
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/guard.sh"
+no_chip "$@"
+sealed_container
 flash=$1 efuse=$2 secs=$3 port=${4:-}
 log=${SERIAL_LOG:-/scratch/qemu-serial.log}
 serial="file:$log"

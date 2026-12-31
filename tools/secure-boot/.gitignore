@@ -1,3 +1,5 @@
 bootloader/build/
 bootloader/sdkconfig
 bootloader/sdkconfig.old
+bootloader/build-encryption/
+bootloader/sdkconfig.encryption.generated
