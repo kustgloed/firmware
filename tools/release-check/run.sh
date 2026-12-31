@@ -4,10 +4,22 @@
 
 set -euo pipefail
 
-if [[ $# -lt 1 || $# -gt 2 ]]; then
-    echo "Usage: $0 EMPTY_OUTPUT_DIRECTORY [REVISION]" >&2
+usage() {
+    echo "Usage: $0 EMPTY_OUTPUT_DIRECTORY [REVISION] [--signed ACTIVE_KEY_ID SPARE_KEY_ID]" >&2
     exit 2
-fi
+}
+# Without --signed this is the unsigned build check, which refuses an image with update keys.
+positional=()
+signed=()
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --signed) [[ $# -eq 3 ]] || usage; signed=("$@"); shift 3 ;;
+        -*) usage ;;
+        *) positional+=("$1"); shift ;;
+    esac
+done
+[[ ${#positional[@]} -ge 1 && ${#positional[@]} -le 2 ]] || usage
+set -- "${positional[@]}"
 
 tools_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$(cd "$tools_dir/../.." && pwd)"
@@ -32,4 +44,4 @@ docker run --rm --platform linux/arm64 --user "$(id -u):$(id -g)" \
     --env "KITE_FW_COMMIT=$commit" --env "SOURCE_DATE_EPOCH=$epoch" \
     --mount "type=bind,source=$scratch/source.tar,target=/input/source.tar,readonly" \
     --mount "type=bind,source=$out,target=/out" \
-    "$(cat "$scratch/image-id")" "$revision"
+    "$(cat "$scratch/image-id")" "$revision" ${signed[@]+"${signed[@]}"}

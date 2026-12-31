@@ -57,15 +57,21 @@
 				<h2><span class="n">3</span><span data-t="s3"></span></h2>
 				<label for="op" data-t="pw"></label>
 				<input type="password" name="OP" id="op" maxlength="32" autocomplete="off" required>
-				<input type="file" name="update" id="file" required><!-- no accept=".bin": it blocks file upload from the Android app -->
-				<input type="hidden" name="skipValidation" value="" id="sV">
-				<input type="checkbox" id="skip" onchange="sV.value=checked?1:''"> <label for="skip" data-t="skip"></label>
+				<p><input type="checkbox" name="recovery" value="1" id="rec"> <label for="rec" data-t="rec"></label></p>
+				<input type="file" name="update" id="file" required><!-- last field: the controller reads the others before the file. No accept=".bin": it blocks file upload from the Android app -->
 				<button type="submit" class="go" data-t="upload"></button>
 			</form>
 			<div class="card hint">
 				<h2 data-t="rbT"></h2>
 				<p data-h="rbP"></p>
 			</div>
+			<form class="card" id="ret" method="POST" action="./kite-return">
+				<h2 data-t="retT"></h2>
+				<p data-t="retP"></p>
+				<label for="op2" data-t="pw"></label>
+				<input type="password" name="OP" id="op2" maxlength="32" autocomplete="off" required>
+				<button type="submit" data-t="retB"></button>
+			</form>
 		</div>
 
 		<div class="card hide" id="prog">
@@ -84,23 +90,27 @@
 				back: '← Terug', title: 'Software bijwerken',
 				s1: 'Controleer je versie', installed: 'Geïnstalleerd', board: 'Bord',
 				s2: 'Download het nieuwe bestand', s2p: 'Download het bestand op een apparaat met internet. De controller zelf heeft die verbinding niet nodig.', s2b: 'Naar de update-handleiding',
-				s3: 'Upload het bestand', pw: 'Update-wachtwoord', skip: 'Firmwarecontrole overslaan', upload: 'Uploaden',
+				s3: 'Upload het bestand', pw: 'Update-wachtwoord', rec: 'Een oudere versie installeren (herstel)', upload: 'Uploaden',
 				rbT: 'Gaat er iets mis?',
-				rbP: 'Bewaar het vorige bestand. Knippert de statuslamp na de update rood of komt de controller niet terug, wacht dan 2 minuten en herstart hem. Helpt dat niet, upload dan het vorige bestand op deze pagina. Zie de <a data-site="status-lamp/" target="_blank" rel="noopener noreferrer">statuslamp-codes</a>.',
+				rbP: 'De controller accepteert alleen bestanden met een geldige handtekening van Kustgloed. Komt de controller na de update niet terug, wacht dan 2 minuten en herstart hem. Start de nieuwe versie niet, dan gaat hij terug naar de vorige versie. Werkt de nieuwe versie niet goed, zet dan hieronder de vorige versie terug of upload het vorige bestand als herstel. Zie de <a data-site="status-lamp/" target="_blank" rel="noopener noreferrer">statuslamp-codes</a>.',
 				up: 'Bestand uploaden…', wait: 'Controller herstart…', waitM: 'Sluit deze pagina niet. Dit duurt ongeveer een minuut.',
-				done: 'Klaar', doneM: 'De controller draait nu versie {v}.', timeout: 'De controller reageert niet', timeoutM: 'Wacht nog even en probeer het opnieuw. Controleer anders de statuslamp.',
-				fail: 'Upload mislukt', failM: 'Controleer het wachtwoord en het bestand en probeer opnieuw.', home: 'Naar het beginscherm', retry: 'Opnieuw proberen'
+				done: 'Klaar', doneM: 'De controller draait nu versie {v}. Verwachtte je een andere versie? Dan is de nieuwe versie niet goed gestart. Probeer het opnieuw.', timeout: 'De controller reageert niet', timeoutM: 'Wacht nog even en probeer het opnieuw. Controleer anders de statuslamp.',
+				fail: 'Upload mislukt', failM: 'Het bestand is niet geaccepteerd. Gebruik het originele, volledige bestand voor deze controller. De huidige versie blijft actief.',
+				pwM: 'Het wachtwoord klopt niet of je sessie is verlopen. Probeer het opnieuw.', olderM: 'Dit bestand is ouder dan de geïnstalleerde versie. Kies bij het uploaden voor herstel als je dit wilt.', busyM: 'De controller is bezig. Wacht een minuut en probeer het opnieuw.',
+				retT: 'Vorige versie terugzetten', retP: 'De controller start opnieuw met de versie van voor de laatste update. Dit kan alleen als die versie nog volledig en toegestaan is.', retB: 'Terugzetten', retFail: 'Terugzetten mislukt', retFailM: 'Er is geen geldige vorige versie. De huidige versie blijft actief.', home: 'Naar het beginscherm', retry: 'Opnieuw proberen'
 			},
 			en: {
 				back: '← Back', title: 'Update software',
 				s1: 'Check your version', installed: 'Installed', board: 'Board',
 				s2: 'Download the new file', s2p: 'Download the file on a device with internet. The controller itself does not need that connection.', s2b: 'Open the update guide',
-				s3: 'Upload the file', pw: 'Update password', skip: 'Skip firmware check', upload: 'Upload',
+				s3: 'Upload the file', pw: 'Update password', rec: 'Install an older version (recovery)', upload: 'Upload',
 				rbT: 'Something went wrong?',
-				rbP: 'Keep the previous file. If the status lamp blinks red after the update or the controller does not come back, wait 2 minutes and restart it. If that does not help, upload the previous file on this page. See the <a data-site="status-lamp/" target="_blank" rel="noopener noreferrer">status lamp codes</a>.',
+				rbP: 'The controller accepts only files with a valid Kustgloed signature. If the controller does not come back after the update, wait 2 minutes and restart it. If the new version does not start, it goes back to the previous version. If the new version does not work well, go back to the previous version below or upload the previous file as recovery. See the <a data-site="status-lamp/" target="_blank" rel="noopener noreferrer">status lamp codes</a>.',
 				up: 'Uploading file…', wait: 'Controller restarting…', waitM: 'Do not close this page. This takes about a minute.',
-				done: 'Done', doneM: 'The controller now runs version {v}.', timeout: 'The controller does not respond', timeoutM: 'Wait a moment and try again. Otherwise check the status lamp.',
-				fail: 'Upload failed', failM: 'Check the password and the file, then try again.', home: 'Back to start', retry: 'Try again'
+				done: 'Done', doneM: 'The controller now runs version {v}. Did you expect another version? Then the new version did not start correctly. Try again.', timeout: 'The controller does not respond', timeoutM: 'Wait a moment and try again. Otherwise check the status lamp.',
+				fail: 'Upload failed', failM: 'The file was not accepted. Use the original, complete file for this controller. The current version stays active.',
+				pwM: 'The password is wrong or your session has ended. Try again.', olderM: 'This file is older than the installed version. Choose recovery when you upload it if you want this.', busyM: 'The controller is busy. Wait a minute and try again.',
+				retT: 'Go back to the previous version', retP: 'The controller restarts with the version from before the last update. This works only if that version is still complete and allowed.', retB: 'Go back', retFail: 'Going back failed', retFailM: 'There is no valid previous version. The current version stays active.', home: 'Back to start', retry: 'Try again'
 			}
 		};
 		const $ = id => document.getElementById(id);
@@ -124,19 +134,29 @@
 			kiteVersion().then(v => set({ t: 'done', m: 'doneM', p: 100, v: v.version, home: true }))
 				.catch(() => { if (n > 0) setTimeout(() => waitBack(n - 1), 2000); else set({ t: 'timeout', m: 'timeoutM', p: 100, retry: true }); });
 		}
+		const reasons = { 403: 'pwM', 409: 'olderM', 503: 'busyM' };
 		$('upd').onsubmit = e => {
 			e.preventDefault();
 			const x = new XMLHttpRequest();
 			x.open('POST', './update');
 			x.upload.onprogress = p => { if (p.lengthComputable) set({ t: 'up', m: '', p: Math.round(p.loaded / p.total * 100) }); };
 			x.onload = () => {
-				if (x.status !== 200) return set({ t: 'fail', m: 'failM', p: 0, retry: true });
+				if (x.status !== 200) return set({ t: 'fail', m: reasons[x.status] || 'failM', p: 0, retry: true });
 				set({ t: 'wait', m: 'waitM', p: 100 });
 				setTimeout(() => waitBack(45), 8000); // give the reboot time to start
 			};
 			x.onerror = () => { set({ t: 'wait', m: 'waitM', p: 100 }); setTimeout(() => waitBack(45), 8000); }; // the link may drop while rebooting
 			set({ t: 'up', m: '', p: 0 });
 			x.send(new FormData($('upd')));
+		};
+		$('ret').onsubmit = e => {
+			e.preventDefault();
+			set({ t: 'wait', m: 'waitM', p: 0 });
+			fetch('./kite-return', { method: 'POST', body: new URLSearchParams(new FormData($('ret'))) }).then(r => {
+				if (!r.ok) return set({ t: 'retFail', m: reasons[r.status] || 'retFailM', p: 0, retry: true });
+				set({ t: 'wait', m: 'waitM', p: 100 });
+				setTimeout(() => waitBack(45), 8000);
+			}).catch(() => { setTimeout(() => waitBack(45), 8000); }); // the link may drop while rebooting
 		};
 	</script>
 </body>

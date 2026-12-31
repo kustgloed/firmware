@@ -20,6 +20,10 @@ for t in "${plain[@]}"; do
 done
 c++ "${flags[@]}" -O2 tools/kite-wind-wipe-test.cpp -o "$out/wipe"  # optimized: thousands of simulated boots
 "$out/wipe"
+# Real ECDSA with throwaway keys from the openssl command; the keys never leave the temporary folder.
+c++ "${flags[@]}" -O2 tools/kite-wind-update-test.cpp -o "$out/update"
+mkdir "$out/update-work"
+"$out/update" "$out/update-work" "$PWD/tools/sign-firmware.py"
 c++ "${flags[@]}" -DKITE_BUILD_EPOCH=1795000000 -DKITE_TEST_FLOOR=1795000000 \
   tools/kite-wind-cert-test.cpp -o "$out/cert-floor"
 "$out/cert-floor"

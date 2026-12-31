@@ -38,11 +38,12 @@ and decodes the protobuf response from the connection. It uses its own
 partition table, `tools/partitions-kite-c3.csv`, with two OTA slots of 0x1E1000
 (1,970,176) bytes, a 124 KiB filesystem and a 16 KiB staging partition for the reset wipe. The table
 cannot change over OTA. Existing C3 controllers need one USB reflash with a full erase, which wipes
-presets and `cfg.json`. A controller that gets this firmware over OTA keeps its old table, and its
-button reset is refused until that reflash. The reset keeps the identity and a fixed list of factory
+presets and `cfg.json`. A controller that gets this firmware over OTA keeps its old table. It then refuses
+the button reset and every further update until that reflash. The reset keeps the identity and a fixed list of factory
 settings; every other setting returns to its default. See [reset wipe](usermods/kite_wind/readme.md#reset-wipe).
 Judge the image size by the real `firmware.bin` size, not by the PlatformIO "Flash used" figure.
-In the normal build the unsigned image must be at most 1,970,176 bytes (the slot size).
+The image must be at most 1,966,080 bytes: the last 4 KiB of each slot hold the
+[update record](#signed-updates). The release check requires 40,960 free bytes below that limit.
 A hardened build (secure boot, `tools/secure-boot/`) pads `firmware.bin` to a multiple of 64 KiB
 and adds a 4 KiB signature sector, so the image before padding must be at most 1,966,080 bytes
 (signed size 1,970,176 bytes). Measure the headroom from the size before padding; the padded file
@@ -52,6 +53,27 @@ is always 1,966,080 bytes or a smaller multiple of 64 KiB:
 python ~/.platformio/packages/tool-esptoolpy/esptool.py --chip esp32c3 elf2image --flash-mode dio \
   --flash-freq 80m --flash-size 4MB -o /tmp/pre.bin .pio/build/kite_c3/firmware.elf && wc -c < /tmp/pre.bin
 ```
+
+## Signed updates
+
+The controller installs only signed firmware over the network. A signed file is a 256-byte record
+followed by the image. `wled00/kite_update.h` defines the record; the
+[usermod guide](usermods/kite_wind/readme.md#signed-updates) describes the rules and the recovery.
+
+The two public keys (active and spare) belong in `wled00/kite_update_keys.h`. The table is empty by
+default. Such a developer build accepts firmware over USB only. Print the lines for the table from two
+public key files, build, and sign the image:
+
+```sh
+python3 tools/sign-firmware.py key-table active.pub spare.pub
+python3 tools/sign-firmware.py sign --key <private key file, or - for stdin> firmware.bin firmware.signed.bin
+python3 tools/sign-firmware.py verify --key-id <active key ID> firmware.signed.bin
+```
+
+The script needs Python 3 and the `openssl` command. It takes the version limits from the image, never
+prints key material, and checks its own output with the public key. It refuses images without keys, with
+test keys or with an unknown commit. Always pass `--key-id` to `verify`: without it the script checks the
+signature only against the key inside the same file. Private keys never belong in this repository.
 
 ## Release build check
 
@@ -64,7 +86,16 @@ tools/release-check/run.sh "$output"
 ```
 
 The check builds `kite_s3`, `kite_c3`, and `esp32dev` in a clean Linux ARM64
-container. Only the `kite_c3` images are published. It builds the source at
+container. Without further options it is an **unsigned build check**: it refuses an image that has update
+keys. For a signed release, name both expected key IDs. The check then refuses an empty table, test keys
+and any other key:
+
+```sh
+tools/release-check/run.sh "$output" <revision> --signed <active key ID> <spare key ID>
+```
+
+The results name the mode. The check does not sign; the owner signs the published image afterwards.
+Only the `kite_c3` images are published. It builds the source at
 `HEAD` by default. Pass a commit or tag as the second argument to select
 another revision. The source archive excludes working-tree files and local
 device settings.

@@ -9,7 +9,7 @@ COPY --from=node /usr/local/lib/node_modules/ /usr/local/lib/node_modules/
 RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
  && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx \
  && apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates git build-essential xz-utils \
+ && apt-get install -y --no-install-recommends ca-certificates openssl git build-essential xz-utils \
  && mkdir -m 1777 /work /opt/platformio
 
 ENV HOME=/work/build-home \

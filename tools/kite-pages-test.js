@@ -173,7 +173,7 @@ describe('update page', () => {
   it('keeps the upload form fields and the lamp manual link', () => {
     assert.match(html, /name="OP"/);
     assert.match(html, /name="update"/);
-    assert.match(html, /name="skipValidation"/);
+    assert.doesNotMatch(html, /skipValidation/);
     assert.match(html, /data-site="status-lamp\/"/);
     assert.match(html, /data-site="firmware-update\/"/);
   });
@@ -182,10 +182,63 @@ describe('update page', () => {
     assertSameKeys(html);
   });
 
+  it('sends the password and the recovery choice before the file', () => {
+    const form = html.slice(html.indexOf('id="upd"'), html.indexOf('</form>', html.indexOf('id="upd"')));
+    const at = ['name="OP"', 'name="recovery" value="1"', 'name="update"'].map((n) => form.indexOf(n));
+    assert.ok(at[0] > 0 && at[0] < at[1] && at[1] < at[2]);
+  });
+
+  it('returns to the previous version with a password POST, never a link', () => {
+    assert.match(html, /<form[^>]*id="ret"[^>]*method="POST"[^>]*action="\.\/kite-return"/);
+    assert.match(html.slice(html.indexOf('id="ret"')), /type="password" name="OP"/);
+    assert.doesNotMatch(html, /\?revert/);
+  });
+
+  it('explains an older file, a busy controller and a wrong password', () => {
+    for (const code of ['403', '409', '503']) assert.match(html, new RegExp(code + ": '\\w+'"));
+  });
+
   it('shows progress, waits for the reboot and has a rollback hint', () => {
     assert.match(html, /upload\.onprogress/);
     assert.match(html, /waitBack/);
     assert.match(html, /rbT/);
+  });
+});
+
+describe('signed update routes', () => {
+  const source = (name) => fs.readFileSync(path.join(__dirname, '..', 'wled00', name), 'utf8');
+  const server = source('wled_server.cpp');
+
+  it('has no unsigned path: no skip option, no unchecked swap', () => {
+    for (const name of ['wled_server.cpp', 'ota_update.cpp', 'kite_update.cpp', 'util.cpp']) {
+      assert.doesNotMatch(source(name), /skipValidation|rollBack\(|canRollBack|hasArg\(F\("revert"\)\)/, name);
+    }
+    assert.match(source('util.cpp'), /case BOOTLOOP_ACTION_OTA:[^]{0,200}kiteSwapToOtherSlot\(\);/);
+  });
+
+  it('returns only by POST with the upload rule, before the slot is touched', () => {
+    const start = server.indexOf('F("/kite-return")');
+    const block = server.slice(start, server.indexOf('#else', start));
+    assert.match(block, /^F\("\/kite-return"\), HTTP_POST/);
+    assert.strictEqual(server.split('/kite-return').length, 2);
+    const at = ['inLocalSubnet', 'checkOtaPassword', 'KiteAccess::Endpoint::UpdateUpload, otaOk', 'kiteSwapToOtherSlot()'].map((n) => block.indexOf(n));
+    for (let i = 0; i < at.length; i++) assert.ok(at[i] > 0 && (i === 0 || at[i - 1] < at[i]));
+  });
+
+  it('confirms new firmware at the end of setup only', () => {
+    assert.match(source('kite_update.cpp'), /extern "C" bool verifyRollbackLater\(\) \{ return true; \}/);
+    const wled = source('wled.cpp');
+    assert.strictEqual(wled.split('markOTAvalid();').length, 2);
+    assert.match(wled, /markOTAvalid\(\);\n\}\n\nvoid WLED::beginStrip/);
+  });
+
+  it('commits no update key by accident', () => {
+    const keys = source('kite_update_keys.h');
+    const table = keys.slice(keys.indexOf('#else'), keys.indexOf('#endif', keys.indexOf('#else')));
+    const count = Number(/KITE_UPDATE_KEY_COUNT (\d+)/.exec(table)[1]);
+    assert.ok(count === 0 || count === 2);
+    assert.strictEqual((table.match(/0x[0-9A-F]{2}/g) || []).length, count * 64);
+    assert.doesNotMatch(keys, /PRIVATE KEY|#define KITE_UPDATE_TEST_KEYS/);
   });
 });
 

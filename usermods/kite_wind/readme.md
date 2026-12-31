@@ -138,7 +138,7 @@ The startup preset is written new, and the usermod is switched on. Everything el
 - The backup is normally one save older than `cfg.json`, so it can hold an earlier current limit, data pin, strip type or color order. The checks accept only the ranges above; they cannot tell which value fits the connected strip.
 - The server check accepts any address that this build may poll, not one fixed name. Only a factory unit, unlocked with its PIN, accepts another server; after the handoff no interface changes it.
 - The request is refused, and nothing changes, when the partition is missing, the copy does not fit, the identity is incomplete, or neither file passes the checks. Run the installer before the factory finish.
-- Only `kite_c3` has the partition. Other builds, and a controller that still has the old table after an OTA update, refuse the button reset and the factory finish. The new table needs a USB reflash with a full erase.
+- Only `kite_c3` has the partition. Other builds, and a controller that still has the old table after an OTA update, refuse the button reset, the factory finish and signed updates. The new table needs a USB reflash with a full erase.
 - After three failed attempts, crashes included, the controller stops: the firmware starts no radio and no web server and answers no USB command. The USB port of the chip still appears on a computer, boot messages can appear, and the ROM download mode still works. A power cycle allows three more attempts. If it never completes, the controller needs a USB reinstall.
 - Other files, such as LED maps and custom palettes, are not kept.
 - The identity stays on the controller by design. `kitestage` is not encrypted. During the wipe it holds the only copy.
@@ -151,6 +151,40 @@ The startup preset is written new, and the usermod is switched on. Everything el
 - **What to do:** hold the button again for at least 10 seconds and release it with the power on. If the map still does not restart, the manufacturer must reinstall it over USB with a full erase.
 
 The host test simulates power cuts and flash faults. The wipe has not been checked on a controller yet.
+
+## Signed updates
+
+The update page installs only firmware signed with one of the two public keys in the running firmware. The file starts with a 256-byte record: board, partition layout, image length, version, minimum source version, the image's own FLOOR, SHA-256, key ID and an ECDSA P-256 signature. A build without keys, another board and a controller with another partition table accept firmware over USB only.
+
+1. Check the access: local client, factory or home state, PIN session and update password. One upload runs at a time; others get status 503. A second file in the same request is refused.
+2. Check the record: exact format, trusted key, signature, board, layout and versions. The other slot is still untouched.
+3. Erase the old record, then write the image. Its first 16 bytes stay in memory, so an incomplete image cannot start.
+4. After the complete request, check the length and hash, store the record in the last sector of the slot, and read the record and the whole image back.
+5. Select the slot and restart. Any earlier error keeps the running firmware.
+
+| Version in the file | Network | USB |
+| --- | --- | --- |
+| Newer or the same | yes, if the running version meets its minimum source version | yes |
+| Older, not below FLOOR | only with "Install an older version (recovery)" | yes |
+| Below FLOOR, or with its own FLOOR below the running one | no | yes |
+
+FLOOR and the minimum source version are constants in `wled00/kite_update_keys.h`. The rule about the image's own FLOOR closes a two-step downgrade: an accepted older image could otherwise accept a version below the present FLOOR. The price: the first release with a higher FLOOR cannot go back to its predecessor over the network.
+
+### Recovery
+
+- **New firmware that fails to start:** it is confirmed at the end of `setup()`. Until then every restart, also a power cut, lets the bootloader return to the previous slot. Repeat the update after a power cut.
+- **Repeated crashes later:** the fifth crash in a row selects the other slot, at once after an update and otherwise after the settings recovery steps. **Manual return:** the update page sends `POST /kite-return` with the PIN session and the update password, in factory and home state only. Both first check the stored record, the versions and the whole image of the other slot.
+- **No valid other slot:** the running firmware stays, nothing is erased, and signed uploads and USB still work.
+- **A pending reset wipe:** new firmware that cannot complete the wipe never confirms itself. After a power cycle the previous firmware continues from the same staged copy. If it cannot read that copy, the controller stays closed and needs USB.
+
+### Limits
+
+- The bootloader does not check the signature, the record or FLOOR. Its return to the previous slot after a failed first start can go below FLOOR. That version then applies its own rules; install the update again.
+- This is no anti-rollback protection: no eFuse counts versions, and USB accepts any image.
+- An image installed over USB has no record until the installer writes one. The manual return to such a slot is refused.
+- To revoke a key, publish a release that is signed with the other key and no longer lists it. Controllers without that release still trust it. After the loss of both keys only USB remains.
+
+The host test covers the record, the versions, every split of the stream, power cuts at every flash operation and real signatures from throwaway keys. Updates, the return and an early crash have not been checked on a controller yet.
 
 ## Map data
 

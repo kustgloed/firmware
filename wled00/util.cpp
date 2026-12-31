@@ -1154,10 +1154,8 @@ void handleBootLoop() {
       break;
     case BOOTLOOP_ACTION_OTA:
 #ifndef ESP8266
-      if(Update.canRollBack()) {
-        DEBUG_PRINTLN(F("Swapping boot partition..."));
-        Update.rollBack(); // swap boot partition
-      }
+      // AI: swaps only to a slot with a valid signed record and image; otherwise the running firmware stays
+      kiteSwapToOtherSlot();
       ++bl_actiontracker;
       break;
 #else
