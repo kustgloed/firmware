@@ -6,11 +6,13 @@
 # Usage: run-until.sh FLASH EFUSE LOG SECONDS PATTERN
 # Starts QEMU and kills it, like a power cut, when the whole log matches the Perl pattern or the time is over.
 # -icount: without it QEMU loses a timer interrupt in about one start of five, and the firmware then waits for ever.
+# copy-on-read: QEMU writes the flash file in the background, but its cache model reads that file. Without this option a
+# read right after a write can still see erased flash. It only orders the two; see "Ordered flash reads" in README.md.
 set -uo pipefail
 flash=$1 efuse=$2 log=$3 secs=$4 pattern=$5
 qemu=$(ls /opt/esp/tools/qemu-riscv32/*/qemu/bin/qemu-system-riscv32 | head -1)
 "$qemu" -M esp32c3 -nographic -icount 3 \
-  -drive file="$flash",if=mtd,format=raw -drive file="$efuse",if=none,format=raw,id=efuse \
+  -drive file="$flash",if=mtd,format=raw,copy-on-read=on -drive file="$efuse",if=none,format=raw,id=efuse \
   -global driver=nvram.esp32c3.efuse,property=drive,value=efuse \
   -global driver=timer.esp32c3.timg,property=wdt_disable,value=true \
   -serial "file:$log" -monitor none -nic user,model=open_eth >/dev/null 2>&1 &

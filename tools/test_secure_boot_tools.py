@@ -87,6 +87,15 @@ class NoChip(unittest.TestCase):
         self.assertNotIn("CONFIG_SECURE_BOOT=y", lines)
 
 
+class Emulator(unittest.TestCase):
+    def test_flash_reads_wait_for_writes(self):
+        """Without this drive option the emulated cache can read the image file before a finished flash write reaches it."""
+        drives = [line for path in SCRIPTS for line in path.read_text().splitlines() if "if=mtd" in line]
+        self.assertEqual(len(drives), 2)  # run.sh and run-until.sh
+        for line in drives:
+            self.assertRegex(line, r"-drive file=\"\$flash\",if=mtd,format=raw,copy-on-read=on ")
+
+
 class EncryptImage(unittest.TestCase):
     def test_bootloader(self):
         encrypt_image.check_bootloader(bootloader())

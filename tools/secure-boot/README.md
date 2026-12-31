@@ -242,6 +242,24 @@ $PLATFORMIO_PYTHON $SB/qemu/encryption-tests.py "$T/enc"
 of PlatformIO has the needed modules. With the Arduino bootloader, add `--arduino-bootloader`. The eFuse files hold the
 test keys in clear, so delete `$T` afterwards.
 
+The tests run one QEMU at a time. They wait below 15 GB of free disk space and stop below 10 GB. Raise `--jobs` only
+with enough memory and disk for QEMU, Docker and the images.
+
+### Ordered flash reads
+
+`run.sh` and `run-until.sh` open the flash image with `copy-on-read=on`. Keep that option in every QEMU command.
+
+- The flash model of QEMU 9.2.2 (`hw/block/m25p80.c`) changes its copy in memory and writes the image file in the
+  background. The guest sees a finished write at once.
+- The cache model (`hw/misc/esp32c3_cache.c`) fills a mapped page from the image file and does not wait for these writes.
+  ESP-IDF reads encrypted partitions through that cache.
+- So a read right after a write could still see erased flash. The firmware then refused its own update with result 8, 9,
+  11 or 13, depending on the first missing block of the record. The flash itself held the right data.
+- With `copy-on-read=on` a read waits for pending writes to the same place. The image has no backing file, so nothing is
+  copied, and the option changes no data. The `update-lost` cases show that a write that is really lost is still refused.
+- A chip has no image file: its cache reads the flash chip itself, and ESP-IDF waits until a write has ended. That
+  follows from the source code. No update has run on an encrypted chip yet.
+
 ### What a changed ciphertext does
 
 Someone without the key cannot choose the new plaintext, but every changed 16-byte block becomes noise. Results in QEMU:
@@ -272,11 +290,9 @@ QEMU rewrites the image file. It does not show that the ROM secure download mode
 
 ### Open points
 
-- In several QEMU runs the firmware refused its own update after writing it: the stored record did not read back
-  correctly (result 8, 9 or 11). `app0` stayed selected. The cause is unknown, in QEMU or in the firmware. Settle it
-  before any burn: compare the record in the flash image with the expected one after such a run.
-- The full list of cases ran with the own bootloader only. With the Arduino bootloader only a normal start was tested.
-- The tests stop below 6 GB of free disk space. Run few jobs at a time: QEMU, Docker and the images need memory and disk.
+- QEMU can lose a timer interrupt, and the start then hangs. With `-icount 3` this was seen only without ordered flash
+  reads. A start that hangs fails its case; it never counts as a pass.
+- No update has run on a chip with flash encryption.
 
 ## Limits
 

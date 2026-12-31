@@ -28,7 +28,7 @@ TABLE, NVS, OTADATA, APP0, STAGE, COMMAND, APP1, FILES = 0x8000, 0x9000, 0xE000,
 SLOT, SECTOR, STAGE_SIZE, FILES_SIZE, NVS_SIZE = 0x1E1000, 0x1000, 0x4000, 0x1F000, 0x5000
 RECORD_SECTOR, RECORD = SLOT - SECTOR, SLOT - 256
 REPORT, UPDATE, RETURN, CRASH_UNCONFIRMED, CRASH_CONFIRMED, DAMAGED_UPDATE = range(6)
-START_FREE, STOP_FREE = 9 * 1024 ** 3, 6 * 1024 ** 3  # disk space for a start, and when a run is stopped
+START_FREE, STOP_FREE = 15 * 1024 ** 3, 10 * 1024 ** 3  # disk space for a start, and when a run is stopped
 IDLE = r"KT idle"
 CUT = r"KT CUT .*"
 
@@ -97,7 +97,7 @@ class Unit:
         self.flash[at] ^= 0x01
 
     def command(self, action=REPORT, cut=None):
-        """cut: partition, "erase" or "write", offset or None, how many times it must match, 0 before / 1 after or halfway."""
+        """cut: partition, "erase" or "write", offset or None, how many times it must match, 0 before / 1 after or halfway / 2 half is lost."""
         label, kind, offset, number, after = cut or ("", "erase", None, 0, 0)
         self.put(COMMAND, struct.pack("<4sIIIII16s", b"KTS1", action, number, 1 if kind == "erase" else 2, 0xFFFFFFFF if offset is None else offset,
                                       after, label.encode()), encrypted=False)
@@ -597,6 +597,27 @@ for phase in UPDATE_CUTS:
     case("update", "after the cut app0 starts and a new update completes", f"update-cut-{phase}")(update_cut(phase))
 
 
+# The write reports success, but its second half never reaches the flash. Only the read-back can notice that.
+LOST_WRITES = {"record": (RECORD, 9), "image": (0x100000, 20)}
+
+
+def update_lost(part):
+    def run(lab, name):
+        offset, result = LOST_WRITES[part]
+        u = lab.unit(name, "home")
+        u.command(UPDATE, cut=("app1", "write", offset, 1, 2))
+        text = u.boot(seconds=240)
+        check("KT LOST app1" in text, "no write was lost")
+        check(f"update result={result}\n" in text and "slot=app1" not in text, "the lost write was not refused")
+        u.command(REPORT)
+        return f"result={result}; " + starts(u, mode=MODE_HOME)
+    return run
+
+
+for part in LOST_WRITES:
+    case("update", "a silently lost write is found by the read-back; app0 stays", f"update-lost-{part}")(update_lost(part))
+
+
 # --- recovery ---
 @case("recovery", "with the key: a new encrypted image starts; the filesystem stays readable")
 def recover_with_key(lab, name):
@@ -625,7 +646,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("workdir", type=Path)
     parser.add_argument("--arduino-bootloader", action="store_true", help="flash.bin holds the bootloader of the Arduino build")
-    parser.add_argument("--jobs", type=int, default=2)
+    parser.add_argument("--jobs", type=int, default=1)
     parser.add_argument("--only", help="regular expression on case names")
     args = parser.parse_args()
     subprocess.run(["bash", "-c", '. "$1/../guard.sh"; no_chip "$2"; sealed_container', "_", str(QEMU_DIR), str(args.workdir)], check=True)

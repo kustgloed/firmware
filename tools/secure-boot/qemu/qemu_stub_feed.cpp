@@ -22,7 +22,7 @@ struct Command {
   uint32_t action;    // Action
   // Stop at the n-th erase (kind 1) or write (kind 2) of this partition, at this offset or (0xFFFFFFFF) at any.
   uint32_t cutNumber, cutKind, cutOffset;  // number 0: never
-  uint32_t cutAfter;  // 0: before the operation; 1: after an erase, or halfway through a write
+  uint32_t cutAfter;  // 0: before the operation; 1: after an erase, or halfway through a write; 2: no stop, but half of the write is lost
   char cutLabel[16];
 };
 enum Action : uint32_t { Report, Update, Return, CrashUnconfirmed, CrashConfirmed, DamagedUpdate };
@@ -139,6 +139,10 @@ extern "C" esp_err_t __wrap_esp_partition_erase_range(const esp_partition_t* p, 
 }
 extern "C" esp_err_t __wrap_esp_partition_write(const esp_partition_t* p, size_t at, const void* d, size_t n) {
   if (cutHere(2, p, at)) {
+    if (command().cutAfter == 2) {  // a flash fault that reports success
+      esp_rom_printf("\nKT LOST %s %x\n", p->label, (unsigned)at);
+      return __real_esp_partition_write(p, at, d, n / 32 * 16);
+    }
     if (command().cutAfter && n >= 32) __real_esp_partition_write(p, at, d, n / 32 * 16);
     halt(command().cutAfter ? "half-write" : "before-write", p, at);
   }
