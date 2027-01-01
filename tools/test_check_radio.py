@@ -34,7 +34,9 @@ class ReadLockTests(unittest.TestCase):
 
 
 class LedFlashOrderTests(unittest.TestCase):
-    FLAGS = ("-DKITE_LED_FLASH_ORDER", "-Wl,--wrap=rmt_new_tx_channel", "-Wl,--wrap=rmt_transmit")
+    FLAGS = ("-DKITE_LED_FLASH_ORDER", "-Wl,--wrap=rmt_new_tx_channel", "-Wl,--wrap=rmt_transmit", "-Wl,--wrap=rmt_disable",
+             "-Wl,--wrap=esp_cache_freeze_caches_disable_interrupts", "-Wl,--wrap=esp_cache_unfreeze_caches_enable_interrupts",
+             "-Wl,--wrap=heap_caps_get_largest_free_block")
 
     def test_a_missing_flag_is_refused(self):
         for missing in self.FLAGS:

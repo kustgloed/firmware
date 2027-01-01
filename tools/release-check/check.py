@@ -126,7 +126,9 @@ def require_read_lock(log_text):
 
 
 def require_led_flash_order(log_text):
-    for flag in (r"-DKITE_LED_FLASH_ORDER", r"--wrap=rmt_new_tx_channel", r"--wrap=rmt_transmit"):
+    for flag in (r"-DKITE_LED_FLASH_ORDER", r"--wrap=rmt_new_tx_channel", r"--wrap=rmt_transmit", r"--wrap=rmt_disable",
+                 r"--wrap=esp_cache_freeze_caches_disable_interrupts", r"--wrap=esp_cache_unfreeze_caches_enable_interrupts",
+                 r"--wrap=heap_caps_get_largest_free_block"):
         if not re.search(flag + r"(?!\w)", log_text):
             raise RuntimeError("kite_c3: the build flags for the order of LED transfers and flash steps are missing")
 

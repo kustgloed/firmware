@@ -22,6 +22,12 @@ c++ "${flags[@]}" -pthread tools/kite-wind-flash-read-test.cpp -o "$out/flash-re
 "$out/flash-read"
 c++ "${flags[@]}" -pthread tools/kite-wind-led-flash-test.cpp -o "$out/led-flash"
 "$out/led-flash"
+mkdir -p "$out/fake/driver"  # the hooks test declares what these headers would
+for h in Arduino driver/rmt_tx esp_flash esp_rom_sys esp_heap_caps; do : > "$out/fake/$h.h"; done
+c++ "${flags[@]}" "-I$out/fake" tools/kite-wind-led-flash-hooks-test.cpp -o "$out/led-flash-hooks"
+"$out/led-flash-hooks"
+c++ "${flags[@]}" -pthread tools/kite-wind-lock-order-test.cpp -o "$out/lock-order"
+"$out/lock-order"
 c++ "${flags[@]}" -O2 tools/kite-wind-wipe-test.cpp -o "$out/wipe"  # optimized: thousands of simulated boots
 "$out/wipe"
 # Real ECDSA with throwaway keys from the openssl command; the keys never leave the temporary folder.
