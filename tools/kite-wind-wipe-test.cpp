@@ -240,8 +240,9 @@ static const char CONFIG[] = R"json({"rev":[1,0],"vid":2605010,"id":{"mdns":"USE
 "ota":{"lock":false,"lock-wifi":true,"pskl":21,"aota":true,"same-subnet":false},"dmx":{"chan":7},
 "um":{"KiteWind":{"enabled":false,"host":"map.example","port":443,"key-set":true,"note":"USERMARK-um"},"Other":{"text":"USERMARK-other"}},
 "USERMARK-key":{"deep":[{"USERMARK-deep":"USERMARK-value"}]}})json";
+// The current settings above are unsafe, so the safe ones of kite_current.h replace them.
 static const char CONFIG_KEPT[] =
-  "{\"hw\":{\"led\":{\"total\":52,\"maxpwr\":1500,\"ins\":[{\"start\":0,\"len\":52,\"pin\":[10],\"type\":30,\"order\":2,\"ledma\":20,\"maxpwr\":1400}]}},"
+  "{\"hw\":{\"led\":{\"total\":52,\"maxpwr\":500,\"ins\":[{\"start\":0,\"len\":52,\"pin\":[10],\"type\":30,\"order\":2,\"ledma\":100,\"maxpwr\":500}]}},"
   "\"def\":{\"ps\":4},\"um\":{\"KiteWind\":{\"enabled\":true,\"host\":\"map.example\",\"port\":443}}}";
 static const char PRESETS[] =
   "{\"0\":{},\"1\":{\"on\":true,\"bri\":9,\"n\":\"USERMARK-p1\",\"ql\":\"USERMARK\"},"
@@ -636,7 +637,7 @@ static void testPreflight() {
 }
 
 // A unit as the installer leaves it, with its documented hardware values: after the wipe the restored files
-// still pass the values the installer compares. The time server and button come from the build (kite_wipe.cpp).
+// still pass the values the installer compares. Unsafe current settings of an older install come back safe. The time server and button come from the build (kite_wipe.cpp).
 static void testInstallerChecks() {
   const std::string config = "{\"id\":{\"mdns\":\"kite-kitesurf-001\",\"name\":\"WLED\"},\"hw\":{\"led\":{\"total\":52,\"maxpwr\":1500,\"fps\":42,\"ins\":[{\"start\":0,"
     "\"len\":52,\"pin\":[10],\"order\":0,\"rev\":false,\"skip\":0,\"type\":30,\"ref\":false,\"rgbwm\":0,\"freq\":0,\"maxpwr\":1500,\"ledma\":20,\"drv\":0,\"text\":\"\"}]},"
@@ -654,30 +655,31 @@ static void testInstallerChecks() {
   const Bytes c = files.at("cfg"), p = files.at("presets");
   assert(!deserializeJson(cfg, std::string(c.begin(), c.end())) && !deserializeJson(saved, std::string(p.begin(), p.end())));
   JsonObject led = cfg["hw"]["led"], bus = led["ins"][0], server = cfg["um"]["KiteWind"], preset = saved["1"], seg = preset["seg"][0];
-  assert(led["total"] == 52 && led["maxpwr"] == 1500 && led["ins"].size() == 1);
+  assert(led["total"] == 52 && led["maxpwr"] == 500 && led["ins"].size() == 1);
   assert(bus["pin"].size() == 1 && bus["pin"][0] == 10 && bus["type"] == 30 && bus["order"] == 0 && bus["start"] == 0 && bus["len"] == 52);
-  assert(bus["ledma"] == 20 && bus["maxpwr"] == 1500 && cfg["def"]["ps"] == 1);
+  assert(bus["ledma"] == 100 && bus["maxpwr"] == 500 && cfg["def"]["ps"] == 1);
   assert(server["enabled"] == true && server["host"] == "api.map.example" && server["port"] == 443);
   assert(preset["n"] == PRESET_NAME && preset["on"] == true && preset["bri"] == 141);
   assert(preset["seg"].size() == 1 && seg["id"] == 0 && seg["start"] == 0 && seg["stop"] == 52);
 }
 
 // Every required setting with a missing value, another type or a value out of range. Accepted values as well.
-struct Field { const char* text; const char* key; std::vector<const char*> bad, good; };
+// kept: what the wipe writes for each accepted value; empty when it writes the same value.
+struct Field { const char* text; const char* key; std::vector<const char*> bad, good, kept; };
 static const std::vector<Field>& fields() {
   static const std::vector<Field> all = {
-    {"\"total\":52", "\"total\":", {"51", "53", "0"}, {}},
-    {"\"maxpwr\":1500", "\"maxpwr\":", {"0", "-1", "65001"}, {"1", "65000"}},
-    {"\"start\":0,\"len\":52,\"pin\"", "\"len\":52,\"start\":", {"1"}, {}},
-    {"\"len\":52", "\"len\":", {"51", "53", "0"}, {}},
-    {"\"pin\":[10]", "\"pin\":", {"[]", "[10,3]", "[2]", "[8]", "[9]", "[11]", "[18]", "[-1]", "[\"10\"]", "[[10]]", "10"}, {"[0]", "[7]"}},
-    {"\"order\":2", "\"order\":", {"-1", "6", "18"}, {"0", "5"}},
-    {"\"type\":30", "\"type\":", {"0", "21", "23", "27", "33", "158"}, {"22", "32"}},
-    {"\"maxpwr\":1400", "\"maxpwr\":", {"0", "65001"}, {"1", "65000"}},
-    {"\"ledma\":20", "\"ledma\":", {"0", "256"}, {"1", "255"}},
+    {"\"total\":52", "\"total\":", {"51", "53", "0"}, {}, {}},
+    {"\"maxpwr\":1500", "\"maxpwr\":", {"0", "-1", "65001"}, {"1", "500", "501", "65000"}, {"1", "500", "500", "500"}},
+    {"\"start\":0,\"len\":52,\"pin\"", "\"len\":52,\"start\":", {"1"}, {}, {}},
+    {"\"len\":52", "\"len\":", {"51", "53", "0"}, {}, {}},
+    {"\"pin\":[10]", "\"pin\":", {"[]", "[10,3]", "[2]", "[8]", "[9]", "[11]", "[18]", "[-1]", "[\"10\"]", "[[10]]", "10"}, {"[0]", "[7]"}, {}},
+    {"\"order\":2", "\"order\":", {"-1", "6", "18"}, {"0", "5"}, {}},
+    {"\"type\":30", "\"type\":", {"0", "21", "23", "27", "33", "158"}, {"22", "26", "31", "32"}, {"22", "30", "30", "30"}},
+    {"\"maxpwr\":1400", "\"maxpwr\":", {"0", "65001"}, {"1", "500", "501", "65000"}, {"1", "500", "500", "500"}},
+    {"\"ledma\":20", "\"ledma\":", {"0", "256"}, {"1", "99", "100", "254", "255"}, {"100", "100", "100", "254", "100"}},
     {"\"host\":\"map.example\"", "\"host\":", {"\"\"", "\"two words\"", "\"a_b.example\"", "\"198.51.100.300\"", "\"oneword\"", "443"},
-     {"\"api.map.example\"", "\"api.kustgloed.nl\""}},
-    {"\"port\":443", "\"port\":", {"0", "80", "65536", "8080", "-443"}, {}},
+     {"\"api.map.example\"", "\"api.kustgloed.nl\""}, {}},
+    {"\"port\":443", "\"port\":", {"0", "80", "65536", "8080", "-443"}, {}, {}},
   };
   return all;
 }
@@ -693,14 +695,16 @@ static std::vector<std::string> badConfigs(const Field& f) {
 
 // Another valid value for every setting that can differ, with user data of its own.
 static std::string swapped(std::string s) {
-  const char* const swaps[][2] = {{"\"maxpwr\":1500", "\"maxpwr\":900"}, {"\"pin\":[10]", "\"pin\":[3]"}, {"\"order\":2", "\"order\":1"},
-    {"\"type\":30", "\"type\":22"}, {"\"maxpwr\":1400", "\"maxpwr\":800"}, {"\"ledma\":20", "\"ledma\":12"}, {"\"ps\":4", "\"ps\":6"},
+  const char* const swaps[][2] = {{"\"maxpwr\":1500", "\"maxpwr\":400"}, {"\"pin\":[10]", "\"pin\":[3]"}, {"\"order\":2", "\"order\":1"},
+    {"\"type\":30", "\"type\":22"}, {"\"maxpwr\":1400", "\"maxpwr\":300"}, {"\"ledma\":20", "\"ledma\":120"}, {"\"ps\":4", "\"ps\":6"},
     {"map.example", "backup.example"}};
   for (const auto& w : swaps) s = without(s, w[0], w[1]);
   return s;
 }
 static std::string backupConfig() { return without(without(swapped(CONFIG), "OLDNET-home", "OLDNET-backup"), "USERMARK-other", "USERMARK-backup"); }
-static std::string backupKept() { return swapped(CONFIG_KEPT); }
+static std::string backupKept() {  // the swapped current settings are safe, so they stay
+  return swapped(without(without(without(CONFIG_KEPT, "\"maxpwr\":500", "\"maxpwr\":1500"), "\"maxpwr\":500", "\"maxpwr\":1400"), "\"ledma\":100", "\"ledma\":20"));
+}
 
 static void assertWiped(const std::string& config, const std::string& backup, bool fromBackup) {
   for (Mode m : {Mode::Resetting, Mode::Finishing}) {
@@ -777,9 +781,10 @@ static void testReadFailure() {
 }
 
 static void testAcceptedValues() {
-  for (const Field& f : fields()) for (const char* v : f.good) {
-    Flash g = unit(Mode::Home, SECRETS, PRESETS, without(CONFIG, f.text, f.key + std::string(v)));
-    assert(contains(text(build(g, Config)), f.key + std::string(v)));
+  for (const Field& f : fields()) for (size_t i = 0; i < f.good.size(); i++) {
+    Flash g = unit(Mode::Home, SECRETS, PRESETS, without(CONFIG, f.text, f.key + std::string(f.good[i])));
+    const std::string kept = f.key + std::string(f.kept.empty() ? f.good[i] : f.kept[i]), built = build(g, Config);
+    assert(contains(text(built), kept + ",") || contains(text(built), kept + "}"));
   }
 }
 

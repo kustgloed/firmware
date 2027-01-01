@@ -13,7 +13,7 @@ Enable `kite_wind` in `custom_usermods`. The supported controller build is `kite
 
 If PlatformIO needs a different Python version, install it in a virtual environment and run `python -m platformio run -e kite_c3`.
 
-Building alone does not change stored device settings. The LED count, GPIO, strip type and power limit come from the stored WLED configuration.
+Building alone does not change stored device settings. The data pin and color order come from the stored WLED configuration. The LED count is fixed, and the strip type and current values are replaced when they are unsafe; see [current limit](#current-limit).
 
 The `kite_c3` environment targets ESP32-C3 with 4 MB flash. It uses `tools/partitions-kite-c3.csv`: two OTA slots of 0x1E1000 (1,970,176) bytes, a 124 KiB filesystem and the 16 KiB staging partition `kitestage` for the [reset wipe](#reset-wipe). The partition table cannot change over OTA, so an existing C3 controller needs one USB reflash with a full erase. The reflash wipes presets and `cfg.json`. The environment switches off MQTT, Alexa, Hue sync, infrared, GIF and DMX input. Judge the image size by the real `firmware.bin`, not by the PlatformIO "Flash used" figure. In the normal build the unsigned image must be at most 1,970,176 bytes (the slot size). In a hardened build the padded `firmware.bin` is always a multiple of 64 KiB, so measure headroom from the image size before padding: it must be at most 1,966,080 bytes (signed size 1,970,176 bytes). The command is in the [firmware README](../../README.md#esp32-c3-build).
 
@@ -60,7 +60,7 @@ The response is Protocol Buffers (`contracts/device/render.proto` in the Kustglo
 
 ## Brightness and fallback
 
-- Spot lamps use the server brightness, which is 0 while the map is off for the night, and otherwise one lamp level set on the server for all maps. WLED brightness is held at full while the usermod drives the strip, so it does not change the lamps. The WLED power limit still applies.
+- Spot lamps use the server brightness, which is 0 while the map is off for the night, and otherwise one lamp level set on the server for all maps. WLED brightness is held at full while the usermod drives the strip, so it does not change the lamps. The [current limit](#current-limit) still applies.
 - A channel value is the lamp color scaled by the brightness and the track percentage.
 - After the hold lapses without a success, and after a restart, the spot lamps are off.
 - A failed poll shows its error code at once. The lamps keep the last complete result until the hold lapses.
@@ -91,9 +91,18 @@ The pinned mbedTLS skips certificate dates, so `cert_dates.h` checks them after 
 
 Setup and network faults take priority. Otherwise the latest error remains until a successful poll. Code 7 applies when no more specific error exists. Debug logs report changes to the numeric status code without connection settings or credentials.
 
+## Current limit
+
+`wled00/kite_current.h` limits the calculated current of every frame, just before it goes to the LEDs. It adds all channel values of the 52 LEDs. Above 1999, about 7.8 fully lit channels, it multiplies every channel by one factor and rounds down. Server tracks, the lamp test, the status lamp, presets, the JSON API and realtime protocols all pass this point. No setting, server answer or build flag changes it.
+
+- **Color and brightness:** colors stay the same apart from rounding, and all lamps, the status lamp included, get dimmer together. When lamps flash or fade while the limit acts, the other lamps change brightness a little as well. At 55% it acts from 14 single-color lamps on. A frame with equal lamps never goes dark.
+- **Numbers:** 500 mA for the whole 5 V input, 200 mA for the controller, 25 mA for a fully lit channel and 2 mA for a dark LED. All four are assumptions until they are measured. 500 mA is a planning value, not the rating of any USB port or charger.
+- **Stored settings:** every local output drives 52 LEDs from pixel 0 as type 22 or 30, and only the first local output is driven. Less than 100 mA per LED becomes 100. A total of 0 or above 500 mA becomes 500. This applies to the configuration file, the settings page, the JSON API and the [reset wipe](#reset-wipe). Stricter values stay.
+- **Not covered:** a short circuit, a failed LED, garbled data on the LED line, and other firmware. While the firmware hangs, restarts or is stopped, the LEDs keep their last frame. That frame is within the limit if it arrived whole; an interrupted frame can mix with the one before it, up to twice the light. The current inside one dimming cycle of the LEDs is higher than its average. Suitable hardware protection stays necessary.
+
 ## Lamp test
 
-`POST /json/state {"kiteLampTest":true}` starts a local test on every pixel except the status lamp. The lamps show orange, red, yellow, green and blue for two seconds each, at 50% level, for 20 seconds. `false` ends the test.
+`POST /json/state {"kiteLampTest":true}` starts a local test on every pixel except the status lamp. The lamps show orange, red, yellow, green and blue for two seconds each, at most at 50% level, for 20 seconds. The [current limit](#current-limit) dims them further. `false` ends the test.
 
 ## Diagnostics
 
@@ -124,8 +133,8 @@ Only these settings are kept, each as a checked number or server address. No fil
 | Setting | Accepted |
 | --- | --- |
 | LED output: data pin | 0, 1, 3-7 or 10, one output |
-| LED output: strip type, color order | the installer's strip types, 0-5 |
-| LED output: mA per LED, limit per output, total limit | 1-255, 1-65000, 1-65000 |
+| LED output: strip type, color order | the installer's strip types (written back as 22 or 30), 0-5 |
+| LED output: mA per LED, limit per output, total limit | 1-255, 1-65000, 1-65000; an unsafe value is replaced, see [current limit](#current-limit) |
 | LED count | 52, from pixel 0 |
 | Server host and port | an address with a dot that this build may poll (port 443 in release builds) |
 | Startup preset slot | 1-250, else 1 |
@@ -135,7 +144,7 @@ The startup preset is written new, and the usermod is switched on. Everything el
 
 - After a power cut the next boot starts again from the copy. An incomplete copy is never used.
 - All settings come from `cfg.json`. When that file is unreadable, or a required setting is missing or not accepted, all of them come from its backup `bkp.cfg.json`, after the same checks. The two files are never mixed, and the backup is never copied. The startup preset uses the slot of the chosen file.
-- The backup is normally one save older than `cfg.json`, so it can hold an earlier current limit, data pin, strip type or color order. The checks accept only the ranges above; they cannot tell which value fits the connected strip.
+- The backup is normally one save older than `cfg.json`, so it can hold an earlier data pin, strip type or color order. The checks accept only the ranges above; they cannot tell which value fits the connected strip.
 - The server check accepts any address that this build may poll, not one fixed name. Only a factory unit, unlocked with its PIN, accepts another server; after the handoff no interface changes it.
 - The request is refused, and nothing changes, when the partition is missing, the copy does not fit, the identity is incomplete, or neither file passes the checks. Run the installer before the factory finish.
 - Only `kite_c3` has the partition. Other builds, and a controller that still has the old table after an OTA update, refuse the button reset, the factory finish and signed updates. The new table needs a USB reflash with a full erase.
