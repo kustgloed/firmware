@@ -9,7 +9,7 @@
 nvs,       data, nvs,      0x9000,   0x5000,
 otadata,   data, ota,      0xe000,   0x2000,
 app0,      app,  ota_0,    0x10000,  0x1E1000,
-kitestage, data, undefined, 0x1F1000, 0x4000,
+kitestage, data, undefined, 0x1F1000, 0x4000, encrypted
 app1,      app,  ota_1,    0x200000, 0x1E1000,
 spiffs,    data, spiffs,   0x3E1000, 0x1F000, encrypted
 # Table ends at 0x400000 (end of flash); no other free space remains.

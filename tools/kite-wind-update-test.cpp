@@ -3,6 +3,7 @@
 
 #undef NDEBUG
 #include "../wled00/kite_update.h"
+#include "kite-wind-flash-crypt.h"
 #include <algorithm>
 #include <cassert>
 #include <cstdio>
@@ -20,6 +21,7 @@
 // Runs signed updates and slot swaps over two simulated NOR flash slots. Image writes follow the pinned Arduino
 // Update library: sector buffer, block erases, the first 16 bytes held back until the end. Signatures are real
 // ECDSA P-256 from the openssl command, with throwaway keys made in the work folder given as the argument.
+// The flash tests run twice: on plain slots and on encrypted slots.
 using namespace KiteUpdate;
 typedef std::vector<uint8_t> Bytes;
 
@@ -171,9 +173,23 @@ static bool opensslVerify(const uint8_t* key, const uint8_t* digest, const uint8
 
 // ---- simulated controller ----
 struct PowerCut {};
-struct Slot { Bytes data = Bytes(SLOT_SIZE, 0xFF); };
+static bool encrypted = false;  // flash encryption on: every app slot is encrypted
+struct Slot {
+  size_t base;
+  Bytes data = Bytes(SLOT_SIZE, 0xFF);  // raw flash
+  explicit Slot(size_t b) : base(b) {}
+  Bytes plain(size_t at, size_t n) const {  // what the firmware reads
+    Bytes out(data.begin() + at, data.begin() + at + n);
+    if (encrypted) FlashCrypt::read(data.data(), base, at, out.data(), n);
+    return out;
+  }
+  void put(size_t at, Bytes b) {
+    if (encrypted) FlashCrypt::encrypt(base + at, b.data(), b.size());
+    std::copy(b.begin(), b.end(), data.begin() + at);
+  }
+};
 struct Flash {
-  Slot slot[2];
+  Slot slot[2] = {Slot(0x10000), Slot(0x200000)};
   int boot = 0;
 };
 static std::vector<Key> trusted;
@@ -194,7 +210,8 @@ struct Sim {
     assert(parseVersion(version, dev.running) && parseVersion(floor, dev.floor));
     for (const Key& k : trusted) keys.push_back(k.point);
   }
-  Bytes& other() { return flash.slot[1 - running].data; }
+  Slot& standby() { return flash.slot[1 - running]; }
+  Bytes& other() { return standby().data; }
 
   // One changing flash operation: `effect(quarters)` applies 0-4 quarters of it.
   bool change(const std::function<void(int)>& effect) {
@@ -211,7 +228,13 @@ struct Sim {
   }
   bool program(size_t at, const uint8_t* p, size_t n) {
     assert(at + n <= SLOT_SIZE);
-    return change([&](int q) { for (size_t i = 0; i < n * q / 4; i++) other()[at + i] &= p[i]; });
+    Bytes raw(p, p + n);
+    if (encrypted) {
+      assert(at % IMAGE_ALIGN == 0 && n % IMAGE_ALIGN == 0);  // the driver refuses any other encrypted write
+      for (size_t i = 0; i < n; i++) assert(other()[at + i] == 0xFF || failAt >= 0 || lieAt >= 0);  // a block is written once per erase
+      FlashCrypt::encrypt(standby().base + at, raw.data(), n);
+    }
+    return change([&](int q) { for (size_t i = 0; i < n * q / 4; i++) other()[at + i] &= raw[i]; });
   }
 
   // As the Update library.
@@ -241,7 +264,7 @@ struct Sim {
     }
     const size_t skip = progress == 0 ? 16 : 0;
     const bool blank = std::all_of(buffer.begin() + skip, buffer.end(), [](uint8_t b) { return b == 0xFF; });
-    if (!blank && !program(progress + skip, buffer.data() + skip, buffer.size() - skip)) return false;
+    if ((encrypted || !blank) && !program(progress + skip, buffer.data() + skip, buffer.size() - skip)) return false;
     progress += buffer.size();
     imageEnd = std::max(imageEnd, progress);
     buffer.clear();
@@ -261,7 +284,7 @@ struct Sim {
   bool activateImage() {
     assert(open && progress == size_);
     open = false;
-    return program(0, head.data(), head.size()) && other()[0] == 0xE9 && bootOther();
+    return program(0, head.data(), head.size()) && standby().plain(0, 1)[0] == 0xE9 && bootOther();
   }
   void abortImage() { open = false; aborted = true; }
 
@@ -275,7 +298,8 @@ struct Sim {
     assert(at + n <= SLOT_SIZE);
     const int read = reads++;
     if (read == busyAt || read == failReadAt) return read == busyAt ? Error::Busy : Error::Flash;
-    std::copy_n(other().begin() + at, n, out);
+    const Bytes b = standby().plain(at, n);
+    std::copy(b.begin(), b.end(), out);
     return Error::Ok;
   }
   const Device& device() const { return dev; }
@@ -365,19 +389,17 @@ static Error upload(Sim& sim, const Bytes& file, size_t chunk = 1460, bool recov
   return e == Error::Ok ? rx.commit() : e;
 }
 static bool holds(const Slot& slot, const Bytes& file) {
-  return std::equal(file.begin() + RECORD_SIZE, file.end(), slot.data.begin()) &&
-         std::equal(file.begin(), file.begin() + RECORD_SIZE, slot.data.begin() + RECORD_AT);
+  return slot.plain(0, file.size() - RECORD_SIZE) == Bytes(file.begin() + RECORD_SIZE, file.end()) &&
+         slot.plain(RECORD_AT, RECORD_SIZE) == Bytes(file.begin(), file.begin() + RECORD_SIZE);
 }
 static Flash fresh() {
   Flash f;
-  const Bytes running = makeImage(4096, 99);
-  std::copy(running.begin(), running.end(), f.slot[0].data.begin());
+  f.slot[0].put(0, makeImage(4096, 99));
   return f;
 }
 // Refused before the standby slot changes, whether the slot is swapped or not.
 static void refuses(const Bytes& file, Error expected, const char* version = "1.5.0", const char* floor = "1.4.0", bool recovery = false) {
-  static const Flash clean = fresh();
-  Flash f = clean;
+  Flash f = fresh();
   Sim sim(f, version, floor);
   const Error e = upload(sim, file, 1460, recovery);
   if (e != expected) printf("expected %d, got %d\n", int(expected), int(e));
@@ -584,8 +606,8 @@ static void testVersionPolicy() {
     // A swap is a recovery action with the same limits.
     if (!recovery) continue;
     Flash f = fresh();
-    std::copy(file.begin() + RECORD_SIZE, file.end(), f.slot[1].data.begin());
-    std::copy_n(file.begin(), RECORD_SIZE, f.slot[1].data.begin() + RECORD_AT);
+    f.slot[1].put(0, Bytes(file.begin() + RECORD_SIZE, file.end()));
+    f.slot[1].put(RECORD_AT, Bytes(file.begin(), file.begin() + RECORD_SIZE));
     Sim sim(f, row.running, row.floor);
     assert(swapToOther(sim) == row.recovery && f.boot == (row.recovery == Error::Ok ? 1 : 0));
   }
@@ -637,8 +659,7 @@ static void testImageDamage() {
 static void testSplits() {
   const Bytes file = fileFor(makeImage(4096 + 512, 7));
   auto works = [&](const std::vector<size_t>& ends) {
-    static const Flash clean = fresh();
-    Flash f = clean;
+    Flash f = fresh();
     Sim sim(f);
     Rx rx(sim);
     assert(rx.begin(false) == Error::Ok && feedParts(rx, file, ends) == Error::Ok);
@@ -796,7 +817,7 @@ static void testSwap() {
   { // a valid record of an earlier image next to a newer image
     Flash f = good;
     const Bytes next = makeImage(8192, 12);
-    std::copy(next.begin(), next.end(), f.slot[1].data.begin());
+    f.slot[1].put(0, next);
     Sim s(f);
     assert(swapToOther(s) == Error::HashMismatch && f.boot == 0);
   }
@@ -810,8 +831,10 @@ static void testSwap() {
   }
   { // both slots without a valid record: keep running, erase nothing, still accept a signed file
     Flash f = fresh();
-    for (size_t i = 0; i < 4096; i++) f.slot[1].data[i] = uint8_t(i);
-    f.slot[1].data[0] = 0xE9;
+    Bytes junk(4096);
+    for (size_t i = 0; i < junk.size(); i++) junk[i] = uint8_t(i);
+    junk[0] = 0xE9;
+    f.slot[1].put(0, junk);
     const Flash before = f;
     Sim s(f);
     assert(swapToOther(s) == Error::NotSigned && f.boot == 0 && s.ops == 0);
@@ -827,6 +850,25 @@ static void testSwap() {
     s.keys.erase(s.keys.begin());
     assert(swapToOther(s) == Error::UnknownKey && f.boot == 0);
   }
+}
+
+// Encryption is no check of its own. The record and hash checks refuse what decrypts to something else.
+static void testEncryptedSlots() {
+  const Bytes file = fileFor(makeImage(8192, 15)), image(file.begin() + RECORD_SIZE, file.end()), record(file.begin(), file.begin() + RECORD_SIZE);
+  Flash f = fresh();
+  assert(f.slot[1].plain(RECORD_AT, 8) != Bytes(8, 0xFF));  // an erased slot reads as noise
+  { Sim s(f); assert(swapToOther(s) == Error::NotSigned && s.ops == 0); }
+  std::copy(image.begin(), image.end(), f.slot[1].data.begin());  // plaintext in an encrypted slot
+  std::copy(record.begin(), record.end(), f.slot[1].data.begin() + RECORD_AT);
+  { Sim s(f); assert(swapToOther(s) == Error::NotSigned && f.boot == 0); }
+  f.slot[1].put(RECORD_AT, record);  // encrypted record, plaintext image
+  { Sim s(f); assert(swapToOther(s) == Error::HashMismatch && f.boot == 0); }
+  f.slot[1].put(0, image);
+  { Sim s(f); assert(swapToOther(s) == Error::Ok && f.boot == 1); }
+  Flash g = fresh();  // the ciphertext of one slot is noise in the other
+  g.slot[0].data = f.slot[1].data;
+  g.boot = 1;
+  { Sim s(g); assert(swapToOther(s) == Error::NotSigned && g.boot == 1); }
 }
 
 // A read that finds the flash busy, or fails, selects no slot; the same step succeeds afterwards.
@@ -865,7 +907,13 @@ static void testSigningScript(const std::string& script) {
     Flash f = fresh();
     Sim sim(f);
     assert(upload(sim, file) == Error::Ok && holds(f.slot[1], file));
-    assert(sector.size() == SECTOR && std::equal(sector.begin(), sector.end(), f.slot[1].data.begin() + RECORD_SECTOR_AT));
+    assert(sector.size() == SECTOR && Bytes(sector.end() - RECORD_SIZE, sector.end()) == f.slot[1].plain(RECORD_AT, RECORD_SIZE));
+    assert(std::all_of(sector.begin(), sector.end() - RECORD_SIZE, [](uint8_t b) { return b == 0xFF; }));
+    Flash usb = fresh();  // the same image and record sector, installed over USB
+    usb.slot[1].put(0, image);
+    usb.slot[1].put(RECORD_SECTOR_AT, sector);
+    Sim s(usb);
+    assert(swapToOther(s) == Error::Ok && usb.boot == 1);
   }
 }
 
@@ -880,11 +928,15 @@ int main(int argc, char** argv) {
     {"sequence", testSequence}, {"owner", testOwner}, {"power", testPowerCuts}, {"swap", testSwap}, {"busy", testBusyReads},
     {"script", [&] { testSigningScript(argv[2]); }},
   };
-  for (const auto& t : tests) {
-    t.second();
-    printf("  update %s ok\n", t.first);
-    fflush(stdout);
+  for (bool on : {false, true}) {
+    encrypted = on;
+    for (const auto& t : tests) {
+      t.second();
+      printf("  update %s ok%s\n", t.first, on ? " (encrypted slots)" : "");
+      fflush(stdout);
+    }
   }
+  testEncryptedSlots();
   printf("Signed update tests passed (%d openssl verifications).\n", engineCalls);
 }
 // AI: end

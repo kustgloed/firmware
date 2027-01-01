@@ -156,7 +156,7 @@ The startup preset is written new, and the usermod is switched on. Everything el
 - Only `kite_c3` has the partition. Other builds, and a controller that still has the old table after an OTA update, refuse the button reset, the factory finish and signed updates. The new table needs a USB reflash with a full erase.
 - After three failed attempts, crashes included, the controller stops: the firmware starts no radio and no web server and answers no USB command. The USB port of the chip still appears on a computer, boot messages can appear, and the ROM download mode still works. A power cycle allows three more attempts. If it never completes, the controller needs a USB reinstall.
 - Other files, such as LED maps and custom palettes, are not kept.
-- The identity stays on the controller by design. `kitestage` is not encrypted. During the wipe it holds the only copy.
+- The identity stays on the controller by design. During the wipe `kitestage` holds the only copy. The normal partition table does not encrypt it. The table for units with flash encryption (`tools/secure-boot/`) does, and the wipe works on both.
 - Wi-Fi credentials stay out of NVS: the driver keeps them in memory only.
 
 ### When a reset is refused
@@ -165,7 +165,7 @@ The startup preset is written new, and the usermod is switched on. Everything el
 - **What happened to the data:** nothing was erased. Any saved home network, its password and all settings are still on the controller. Do not treat such a unit as erased, for example before it goes to another person.
 - **What to do:** hold the button again for at least 10 seconds and release it with the power on. If the map still does not restart, the manufacturer must reinstall it over USB with a full erase.
 
-The host test simulates power cuts and flash faults. The wipe has not been checked on a controller yet.
+The host test simulates power cuts and flash faults, on plain and on encrypted flash. An emulator ran the wipe on encrypted flash, also with power cuts. The wipe has not been checked on a controller yet.
 
 ## Signed updates
 
@@ -196,11 +196,12 @@ FLOOR and the minimum source version are constants in `wled00/kite_update_keys.h
 
 - The bootloader does not check the signature, the record or FLOOR. Its return to the previous slot after a failed first start can go below FLOOR. That version then applies its own rules; install the update again.
 - This is no anti-rollback protection: no eFuse counts versions, and USB accepts any image.
+- Flash encryption does not change this. It hides the slots but does not prove that they are unchanged. Erased boot data selects the first slot again, whatever its version.
 - With flash encryption, a check that cannot read the flash within a second, because another task holds it, ends with status 503. The selected slot stays; send the request again. Without flash encryption nothing waits.
 - An image installed over USB has no record until the installer writes one. The manual return to such a slot is refused.
 - To revoke a key, publish a release that is signed with the other key and no longer lists it. Controllers without that release still trust it. After the loss of both keys only USB remains.
 
-The host test covers the record, the versions, every split of the stream, power cuts at every flash operation and real signatures from throwaway keys. Updates, the return and an early crash have not been checked on a controller yet.
+The host test covers the record, the versions, every split of the stream, power cuts at every flash operation and real signatures from throwaway keys. It runs on plain and on encrypted slots. An emulator ran an update, both returns after a crash and the manual return on encrypted slots. None of them has been checked on a controller yet.
 
 ## Map data
 

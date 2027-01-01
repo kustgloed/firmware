@@ -10,10 +10,14 @@
 # (-p 127.0.0.1:PORT:PORT, see README). A QEMU bound to the container loopback cannot be published directly.
 # QEMU writes to the flash image and the eFuse file. The log is /scratch/qemu-serial.log (override: SERIAL_LOG);
 # QEMU's own stderr goes to LOG.err.
+# copy-on-read makes every cache fill wait for pending flash writes; see "Ordered flash reads" in README.md.
 # Exit status: 0 when QEMU ran until the timeout (status 124 of timeout(1), the normal end of every run, because
 # the firmware never exits) or exited cleanly; otherwise QEMU's status with its stderr tail. negative-tests.sh
 # calls this with "|| true" on purpose and judges each case from the serial log, never from this status.
 set -euo pipefail
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/guard.sh"
+no_chip "$@"
+sealed_container
 flash=$1 efuse=$2 secs=$3 port=${4:-}
 log=${SERIAL_LOG:-/scratch/qemu-serial.log}
 serial="file:$log"
@@ -29,7 +33,7 @@ if [ -n "$port" ]; then
 fi
 set +e
 timeout "$secs" qemu-system-riscv32 -M esp32c3 -nographic \
-  -drive file="$flash",if=mtd,format=raw -drive file="$efuse",if=none,format=raw,id=efuse \
+  -drive file="$flash",if=mtd,format=raw,copy-on-read=on -drive file="$efuse",if=none,format=raw,id=efuse \
   -global driver=nvram.esp32c3.efuse,property=drive,value=efuse \
   -global driver=timer.esp32c3.timg,property=wdt_disable,value=true \
   -serial "$serial" -monitor none -nic user,model=open_eth >/dev/null 2>"$log.err"

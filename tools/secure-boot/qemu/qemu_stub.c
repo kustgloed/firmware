@@ -4,7 +4,9 @@
 // QEMU test build only: QEMU emulates no Wi-Fi radio, so esp_wifi_start() would assert in the PHY.
 // The linker wraps it to a no-op so the rest of the firmware (flash, file system, console) can run.
 // Never part of a release build.
-int __wrap_esp_wifi_start(void) { return 0; }
+// The encryption test build links qemu_stub_feed.cpp, which starts its test driver here.
+__attribute__((weak)) void qemu_stub_feed_start(void) {}
+int __wrap_esp_wifi_start(void) { qemu_stub_feed_start(); return 0; }
 
 // QEMU emulates no RMT transmitter, so a transfer to the LEDs would never end, and the firmware then refuses every flash
 // step (wled00/kite_led_flash.h). This sends nothing and reports the end at once.
