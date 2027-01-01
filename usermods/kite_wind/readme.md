@@ -182,6 +182,7 @@ FLOOR and the minimum source version are constants in `wled00/kite_update_keys.h
 - The bootloader does not check the signature, the record or FLOOR. Its return to the previous slot after a failed first start can go below FLOOR. That version then applies its own rules; install the update again.
 - This is no anti-rollback protection: no eFuse counts versions, and USB accepts any image.
 - Flash encryption does not change this. It hides the slots but does not prove that they are unchanged. Erased boot data selects the first slot again, whatever its version.
+- With flash encryption, a check that cannot read the flash within a second, because another task holds it, ends with status 503. The selected slot stays; send the request again. Without flash encryption nothing waits.
 - An image installed over USB has no record until the installer writes one. The manual return to such a slot is refused.
 - To revoke a key, publish a release that is signed with the other key and no longer lists it. Controllers without that release still trust it. After the loss of both keys only USB remains.
 

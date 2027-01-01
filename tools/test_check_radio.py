@@ -22,6 +22,17 @@ class RadioLockTests(unittest.TestCase):
         release_check.require_radio_lock("g++ -c -DKITE_RADIO_LOCK -o a.o a.cpp\n")
 
 
+class ReadLockTests(unittest.TestCase):
+    def test_a_missing_flag_is_refused(self):
+        for log in ("", "g++ -DKITE_FLASH_READ_LOCK a.cpp", "g++ -Wl,--wrap=esp_partition_read a.o",
+                    "g++ -DKITE_FLASH_READ_LOCK -Wl,--wrap=esp_partition_read_raw a.o"):
+            with self.subTest(log=log), self.assertRaisesRegex(RuntimeError, "flash read lock"):
+                release_check.require_read_lock(log)
+
+    def test_both_flags_are_accepted(self):
+        release_check.require_read_lock("g++ -DKITE_FLASH_READ_LOCK -c a.cpp\ng++ -Wl,--wrap=esp_partition_read a.o\n")
+
+
 class QemuMarkerTests(unittest.TestCase):
     def test_qemu_markers_are_refused(self):
         for log in ("g++ -Wl,--wrap=esp_wifi_start a.o", "cc -c qemu_stub.c", "g++ -DARDUINO_USB_CDC_ON_BOOT=0 a.cpp",

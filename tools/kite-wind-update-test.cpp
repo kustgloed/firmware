@@ -293,11 +293,14 @@ struct Sim {
   }
   bool eraseRecord() { return eraseSector(RECORD_SECTOR_AT); }
   bool writeRecord(const uint8_t* raw) { return program(RECORD_AT, raw, RECORD_SIZE); }
-  bool readSlot(size_t at, uint8_t* out, size_t n) {
+  int reads = 0, busyAt = -1, failReadAt = -1;
+  Error readSlot(size_t at, uint8_t* out, size_t n) {
     assert(at + n <= SLOT_SIZE);
+    const int read = reads++;
+    if (read == busyAt || read == failReadAt) return read == busyAt ? Error::Busy : Error::Flash;
     const Bytes b = standby().plain(at, n);
     std::copy(b.begin(), b.end(), out);
-    return true;
+    return Error::Ok;
   }
   const Device& device() const { return dev; }
   bool layoutMatches() const { return layout; }
@@ -868,6 +871,24 @@ static void testEncryptedSlots() {
   { Sim s(g); assert(swapToOther(s) == Error::NotSigned && g.boot == 1); }
 }
 
+// A read that finds the flash busy, or fails, selects no slot; the same step succeeds afterwards.
+static void testBusyReads() {
+  const Bytes file = fileFor(makeImage(8192, 21));
+  for (int read = 0; read < 9; read++) for (bool busy : {false, true}) {  // the record, then 8 KiB of image
+    const Error expected = busy ? Error::Busy : Error::Flash;
+    Flash f = fresh();
+    Sim s(f);
+    (busy ? s.busyAt : s.failReadAt) = read;
+    assert(upload(s, file) == expected && f.boot == 0 && s.aborted);
+    assert(upload(s, file) == Error::Ok && f.boot == 1);
+    f.boot = 0;
+    s.reads = 0;
+    const int ops = s.ops;
+    assert(swapToOther(s) == expected && f.boot == 0 && s.ops == ops && holds(f.slot[1], file));
+    assert(swapToOther(s) == Error::Ok && f.boot == 1);
+  }
+}
+
 // The signing script and the firmware agree on the format, the key ID and the signature form.
 static void testSigningScript(const std::string& script) {
   Bytes image = makeImage(16384, 14);
@@ -904,7 +925,7 @@ int main(int argc, char** argv) {
   const std::pair<const char*, std::function<void()>> tests[] = {
     {"layout", testLayout}, {"versions", testVersions}, {"accepted", testAccepted}, {"sizes", testSizes}, {"record", testRecordBytes},
     {"signature", testSignature}, {"policy", testVersionPolicy}, {"damage", testImageDamage}, {"splits", testSplits},
-    {"sequence", testSequence}, {"owner", testOwner}, {"power", testPowerCuts}, {"swap", testSwap},
+    {"sequence", testSequence}, {"owner", testOwner}, {"power", testPowerCuts}, {"swap", testSwap}, {"busy", testBusyReads},
     {"script", [&] { testSigningScript(argv[2]); }},
   };
   for (bool on : {false, true}) {
