@@ -12,7 +12,7 @@
 #include <esp_partition.h>
 
 namespace {
-constexpr uint32_t WAIT_MS = 1000;  // one read takes far less than a millisecond; a flash erase can delay it
+constexpr uint32_t WAIT_MS = 1000;  // one read takes milliseconds at most; a flash erase or a stuck LED transfer can delay it
 
 StaticSemaphore_t storage;
 const SemaphoreHandle_t mutex = xSemaphoreCreateMutexStatic(&storage);  // passes on the priority of a waiting task
