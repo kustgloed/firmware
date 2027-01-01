@@ -55,15 +55,19 @@ Host tools that build a hardened bootloader, sign and encrypt images, and test t
 ## Requirements
 
 - Docker with the image `espressif/idf:v5.5.4` (ESP-IDF 5.5.4).
-- Python with esptool 4.x for the host scripts. The scripts use the underscore command names (`sign_data`).
+- Python with esptool 4.x for the host scripts. The scripts use the underscore command names (`sign_data`). Version 5.3
+  also works; it prints a warning for each of these names.
   Host `espefuse` fails with `bitstring` 5.0.0; the eFuse script uses the container's tools instead.
-- PlatformIO with the two environments below.
+- PlatformIO. Secure boot also needs the environments below; the test app for flash encryption has its own configuration.
+- The web build of the firmware: run `npm ci` once in the firmware folder.
+- `openssl` for the throwaway update keys.
 
-Variables used in the examples (set them yourself; use a scratch folder outside the repository for `$T`):
+Run every command in the firmware folder. Variables used in the examples (set them yourself; use a scratch folder
+outside the repository for `$T`):
 
 ```sh
-SB=firmware/tools/secure-boot
-T=<scratch folder>
+SB=tools/secure-boot
+T=<scratch folder>      # without spaces; the container sees it as /scratch
 PY=<python with esptool 4.x>
 ```
 
@@ -85,11 +89,12 @@ docker rm -f sb-idf && docker rmi espressif/idf:v5.5.4
 
 ## PlatformIO environments
 
-Define both in the ignored `platformio_override.ini`. Do not edit the upstream `platformio.ini`.
+Copy `platformio_override.sample.ini` to the ignored `platformio_override.ini` and add these environments at its end.
+Do not edit the upstream `platformio.ini`.
 
 ```ini
 [env:kite_c3_sb]
-extends = env:kite_c3_local
+extends = env:kite_c3
 extra_scripts = ${env:kite_c3.extra_scripts}
   post:tools/secure-boot/pad_app.py
 
@@ -98,7 +103,7 @@ extra_scripts = ${env:kite_c3.extra_scripts}
 extends = env:kite_c3_sb
 build_unflags = ${env:kite_c3.build_unflags}
   -DARDUINO_USB_CDC_ON_BOOT=1
-build_flags = ${env:kite_c3_local.build_flags}
+build_flags = ${env:kite_c3.build_flags}
   -DARDUINO_USB_CDC_ON_BOOT=0
   -Wl,--wrap=esp_wifi_start
 build_src_filter = ${env:kite_c3.build_src_filter}
@@ -174,8 +179,21 @@ Prepare the work folder `$T/neg` (the container sees it as `/scratch/neg`) with 
 build for the app files.
 
 ```sh
+B=$SB/bootloader/build
+APP=.pio/build/kite_c3_sb_qemu/firmware.bin
+mkdir -p "$T/neg/keys"
+cp "$T/keys/sign1.pem" "$T/keys/sign2.pem" "$T/keys/flash.bin" "$T/neg/keys/"
+PY=$PY bash $SB/sign-and-encrypt.sh "$T/neg/keys/sign1.pem" "$T/neg/keys/flash.bin" \
+  $B/bootloader/bootloader.bin $APP $B/partition_table/partition-table.bin "$T/neg/out"
+cp $B/bootloader/bootloader.bin "$T/neg/bootloader-raw.bin"
+cp $B/partition_table/partition-table.bin "$T/neg/table-raw.bin"
+cp $APP "$T/neg/app-unsigned.bin"
+K=/scratch/neg/keys
+bash $SB/qemu/make-efuse.sh /scratch/neg/efuse.bin $K/sign1.pem $K/sign2.pem $K/flash.bin
 PY=$PY bash $SB/qemu/negative-tests.sh "$T/neg"
 ```
+
+Afterwards delete `$SB/bootloader/build` and `$T/neg`: both hold the armed bootloader.
 
 Each case boots in QEMU. Good images must boot (marker `Ada`); bad images must not. The summary is in
 `$T/neg/logs/summary.txt`; the script exits 1 on any failure. Cases:
@@ -201,7 +219,7 @@ start an app on a chip without encryption.
 
 ```sh
 bash $SB/build-bootloader.sh encryption
-python3 firmware/tools/sign-firmware.py sign --key <private key> --record-sector "$T/record.bin" firmware.bin "$T/firmware.signed.bin"
+python3 tools/sign-firmware.py sign --key <private key> --record-sector "$T/record.bin" firmware.bin "$T/firmware.signed.bin"
 $PY $SB/encrypt-image.py --key "$T/keys/flash.bin" --bootloader $SB/bootloader/build-encryption/bootloader/bootloader.bin \
   --table $SB/bootloader/build-encryption/partition_table/partition-table.bin --app firmware.bin --record-sector "$T/record.bin" "$T/flash.bin"
 ```
@@ -226,21 +244,61 @@ What the firmware sees on an encrypted unit:
 
 ### Run the tests
 
-Build the test app with throwaway update keys, then prepare `$T/enc`:
+The tests need the running container, `$T/keys/flash.bin` from the key step above and the bootloader of
+`build-bootloader.sh encryption`. Do the steps in this order.
 
-```sh
-python3 $SB/qemu/test-build.py "$T" "$T/test-keys.h"   # header from: sign-firmware.py key-table --test
-pio run -c "$T/pio.ini" -e kite_c3
-bash $SB/qemu/make-efuse.sh --encryption /scratch/enc/efuse.bin /scratch/keys/flash.bin
-bash $SB/qemu/make-efuse.sh --encryption /scratch/enc/efuse-wrong.bin /scratch/keys/wrong.bin
-bash $SB/qemu/make-efuse.sh --blank /scratch/enc/efuse-blank.bin
-$PLATFORMIO_PYTHON $SB/qemu/encryption-tests.py "$T/enc"
-```
+1. Create throwaway update keys and build the test app:
 
-`$T/enc` also needs `flash.bin` (from `encrypt-image.py --allow-test-keys`), `app.bin`, `flash-key.bin` (mode 600) and
-`nvs.bin`: an NVS image with the strings `KTNVSNET` and `KTNVSPASSWORD`, from the NVS generator of ESP-IDF. The Python
-of PlatformIO has the needed modules. With the Arduino bootloader, add `--arduino-bootloader`. The eFuse files hold the
-test keys in clear, so delete `$T` afterwards.
+   ```sh
+   for k in update1 update2; do
+     openssl ecparam -name prime256v1 -genkey -noout -out "$T/keys/$k.pem"
+     openssl pkey -in "$T/keys/$k.pem" -pubout -out "$T/keys/$k.pub"
+   done
+   chmod 600 "$T"/keys/*
+   python3 tools/sign-firmware.py key-table --test "$T/keys/update1.pub" "$T/keys/update2.pub" > "$T/test-keys.h"
+   python3 $SB/qemu/test-build.py "$T" "$T/test-keys.h"
+   pio run -c "$T/pio.ini" -e kite_c3
+   ```
+
+2. Fill the work folder. `BOOT` is the bootloader under test:
+
+   ```sh
+   APP="$T/pio-build/kite_c3/firmware.bin"
+   BOOT="$T/pio-build/kite_c3/bootloader.bin"                            # Arduino bootloader
+   # BOOT=$SB/bootloader/build-encryption/bootloader/bootloader.bin      # own bootloader
+   mkdir -p "$T/enc"
+   python3 tools/sign-firmware.py sign --allow-test-keys --key "$T/keys/update1.pem" \
+     --record-sector "$T/record.bin" "$APP" "$T/firmware.signed.bin"
+   $PY $SB/encrypt-image.py --allow-test-keys --key "$T/keys/flash.bin" --bootloader "$BOOT" \
+     --table $SB/bootloader/build-encryption/partition_table/partition-table.bin \
+     --app "$APP" --record-sector "$T/record.bin" "$T/enc/flash.bin"
+   cp "$APP" "$T/enc/app.bin"
+   install -m 600 "$T/keys/flash.bin" "$T/enc/flash-key.bin"
+   ```
+
+3. Create the planted NVS image and the virtual eFuse files:
+
+   ```sh
+   printf '%s\n' key,type,encoding,value nvs.net80211,namespace,, sta.ssid,data,string,KTNVSNET \
+     sta.pswd,data,string,KTNVSPASSWORD > "$T/nvs.csv"
+   docker exec sb-idf bash -lc '. $IDF_PATH/export.sh >/dev/null 2>&1; python \
+     $IDF_PATH/components/nvs_flash/nvs_partition_generator/nvs_partition_gen.py generate /scratch/nvs.csv /scratch/enc/nvs.bin 0x5000'
+   head -c 32 /dev/urandom > "$T/keys/wrong.bin"
+   chmod 600 "$T/keys/wrong.bin"
+   bash $SB/qemu/make-efuse.sh --encryption /scratch/enc/efuse.bin /scratch/keys/flash.bin
+   bash $SB/qemu/make-efuse.sh --encryption /scratch/enc/efuse-wrong.bin /scratch/keys/wrong.bin
+   bash $SB/qemu/make-efuse.sh --blank /scratch/enc/efuse-blank.bin
+   ```
+
+4. Run the cases. Add `--arduino-bootloader` when `BOOT` is the Arduino one:
+
+   ```sh
+   $PLATFORMIO_PYTHON $SB/qemu/encryption-tests.py "$T/enc" --arduino-bootloader
+   ```
+
+`$PLATFORMIO_PYTHON` is the Python of PlatformIO (`~/.platformio/penv/bin/python`); it has the needed modules. The
+eFuse files hold the test keys in clear, so delete `$T` afterwards. Every run deletes `$T/enc/logs` first, so copy the
+logs of a run that matters. A full run takes about 15 minutes.
 
 The tests run one QEMU at a time. They wait below 15 GB of free disk space and stop below 10 GB. Raise `--jobs` only
 with enough memory and disk for QEMU, Docker and the images.
@@ -290,8 +348,17 @@ QEMU rewrites the image file. It does not show that the ROM secure download mode
 
 ### Open points
 
-- QEMU can lose a timer interrupt, and the start then hangs. With `-icount 3` this was seen only without ordered flash
-  reads. A start that hangs fails its case; it never counts as a pass.
+- QEMU can lose the timer interrupt, and the firmware then waits for ever. This also happens with `-icount 3` and
+  ordered flash reads: 3 of 208 cases in four full runs and a few later runs, during the start or in the middle of an
+  update. In the one start that was inspected with the QEMU monitor, the firmware sat in the idle task
+  with interrupts on, and its tick counter stood still. "the cut was not reached", "the update did not complete" or
+  "no start from app1" with a log that just stops mean such a hang. It fails its case and never counts as a pass.
+  Repeat the case with `--only`.
+- The update record of `app1` (0x3E0F00) and the start of `spiffs` (0x3E1000) share one 64 KiB page. ESP-IDF 5.5.4 maps
+  an encrypted page for a read, and a second task that reads the same page uses that mapping without being counted. When
+  the first task ends its read, the page is gone for the second one. Two tasks of the same priority got wrong data in
+  QEMU this way. The web server task has a higher priority than the loop task, which prevents it, except while a wait
+  for the JSON lock raises the priority of the loop task. No update was refused in these tests.
 - No update has run on a chip with flash encryption.
 
 ## Limits

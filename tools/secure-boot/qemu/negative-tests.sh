@@ -140,7 +140,7 @@ run app-plaintext refused "$bad/n5.img"
 sig_only() { # sig_only NAME SIGNED_IMAGE OFFSET
   patch_content "$2" "$bad/$1.bin" "$3"
   info=$("$py" -m esptool image_info "$bad/$1.bin" 2>&1 || true)
-  { grep -q 'Checksum:.*(valid)' <<<"$info" && grep -q 'Validation Hash:.*(valid)' <<<"$info"; } \
+  { grep -qi 'Checksum:.*(valid)' <<<"$info" && grep -qi 'Validation Hash:.*(valid)' <<<"$info"; } \
     || { say "FAIL $1: patched image checksum or hash invalid"; fail=1; return 1; }
   ! "$py" -m espsecure verify_signature --version 2 --keyfile "$keys/sign1.pem" "$bad/$1.bin" >/dev/null 2>&1 \
     || { say "FAIL $1: patched image still verifies"; fail=1; return 1; }

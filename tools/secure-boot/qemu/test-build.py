@@ -31,6 +31,10 @@ def main():
     env = sample["env:kite_c3"]
     # The [platformio] section is replaced; everything else is the upstream configuration.
     _, upstream = re.split(r"(?m)^\[common\]$", (ROOT / "platformio.ini").read_text(), maxsplit=1)
+    # Without output_bins.py, which copies the app to build_output/release of the repository under the release name.
+    scripts = re.search(r"(?m)^extra_scripts =\n((?:[ \t]+.*\n)+)", upstream).group(1).split("\n")
+    scripts = [s.split(";")[0].strip() for s in scripts]
+    scripts = [s for s in scripts if s and "output_bins.py" not in s] + ["pre:tools/kite_version.py"]
     (folder / "pio.ini").write_text(
         f"[platformio]\ndefault_envs = kite_c3\nsrc_dir = {ROOT}/wled00\ndata_dir = {ROOT}/wled00/data\n"
         f"build_dir = {folder}/pio-build\nbuild_cache_dir = {folder}/pio-cache\n"
@@ -38,6 +42,7 @@ def main():
     (folder / "pio-test.ini").write_text(
         "[env:kite_c3]\nbuild_flags =" + lines([*env["build_flags"].split("\n"), *FLAGS, f'-DKITE_UPDATE_KEYS_HEADER=\\"{keys}\\"']) +
         "\nbuild_unflags =" + lines([*env["build_unflags"].split("\n"), "-DARDUINO_USB_CDC_ON_BOOT=1"]) +
+        "\nextra_scripts =" + lines(scripts) +
         "\nbuild_src_filter = ${env:esp32c3dev.build_src_filter}" +
         lines(["+<../tools/secure-boot/qemu/qemu_stub.c>", "+<../tools/secure-boot/qemu/qemu_stub_feed.cpp>"]) + "\n")
     print(folder / "pio.ini")
