@@ -151,7 +151,8 @@ inline Error checkVersions(const Record& r, const Device& device, bool recovery)
 //   bool beginImage(size_t), bool writeImage(const uint8_t*, size_t), void abortImage()
 //   bool activateImage()                   writes the first 16 bytes and selects the slot for the next start
 //   bool eraseRecord(), bool writeRecord(const uint8_t*)    the last sector of the slot
-//   bool readSlot(size_t at, uint8_t*, size_t), bool bootOther()
+//   Error readSlot(size_t at, uint8_t*, size_t)        Ok, Flash, or Busy while another task holds the flash
+//   bool bootOther()
 
 template <class Hw> bool digest(Hw& hw, const uint8_t* data, size_t n, uint8_t* out) {
   typename Hw::Hash hash(hw);
@@ -180,15 +181,16 @@ template <class Hw> Error verifySlot(Hw& hw, bool recovery, const uint8_t* head)
   Record record;
   {
     uint8_t raw[RECORD_SIZE];
-    if (!hw.readSlot(RECORD_AT, raw, sizeof(raw))) return Error::Flash;
-    const Error e = checkRecord(hw, raw, recovery, record);
+    Error e = hw.readSlot(RECORD_AT, raw, sizeof(raw));
+    if (e == Error::Ok) e = checkRecord(hw, raw, recovery, record);
     if (e != Error::Ok) return e;
   }
   typename Hw::Hash hash(hw);
   uint8_t buf[1024];
   for (size_t at = 0; at < record.length;) {
     const size_t n = record.length - at < sizeof(buf) ? record.length - at : sizeof(buf);
-    if (!hw.readSlot(at, buf, n)) return Error::Flash;
+    const Error e = hw.readSlot(at, buf, n);
+    if (e != Error::Ok) return e;
     if (at == 0 && head) memcpy(buf, head, HEAD_SIZE);
     if (!hash.update(buf, n)) return Error::Crypto;
     at += n;

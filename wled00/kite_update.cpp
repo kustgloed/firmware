@@ -126,7 +126,10 @@ struct Hardware {
 
   bool eraseRecord() { return esp_partition_erase_range(slot, KiteUpdate::RECORD_SECTOR_AT, KiteUpdate::SECTOR) == ESP_OK; }
   bool writeRecord(const uint8_t* raw) { return esp_partition_write(slot, KiteUpdate::RECORD_AT, raw, KiteUpdate::RECORD_SIZE) == ESP_OK; }
-  bool readSlot(size_t at, uint8_t* out, size_t n) { return esp_partition_read(slot, at, out, n) == ESP_OK; }
+  Error readSlot(size_t at, uint8_t* out, size_t n) {
+    const esp_err_t e = esp_partition_read(slot, at, out, n);
+    return e == ESP_OK ? Error::Ok : e == ESP_ERR_TIMEOUT ? Error::Busy : Error::Flash;  // kite_flash_read.cpp
+  }
   bool bootOther() { return esp_ota_set_boot_partition(slot) == ESP_OK; }
 };
 
@@ -182,7 +185,7 @@ const __FlashStringHelper* kiteUpdateMessage(Error e) {
     case Error::NoKeys:       return F("This build accepts firmware over USB only.");
     case Error::WrongLayout:  return F("Wrong flash layout. Install over USB.");
     case Error::NotConfirmed: return F("The controller is still starting. Try again.");
-    case Error::Busy:         return F("Another update is running.");
+    case Error::Busy:         return F("The controller is busy, or another update is running. Try again.");
     case Error::NotSigned:    return F("No signed Kustgloed firmware.");
     case Error::WrongBoard:   return F("Firmware for another board.");
     case Error::UnknownKey:

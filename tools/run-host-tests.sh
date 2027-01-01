@@ -18,6 +18,8 @@ for t in "${plain[@]}"; do
   c++ "${flags[@]}" "tools/kite-wind-$t-test.cpp" -o "$out/$t"
   "$out/$t"
 done
+c++ "${flags[@]}" -pthread tools/kite-wind-flash-read-test.cpp -o "$out/flash-read"
+"$out/flash-read"
 c++ "${flags[@]}" -O2 tools/kite-wind-wipe-test.cpp -o "$out/wipe"  # optimized: thousands of simulated boots
 "$out/wipe"
 # Real ECDSA with throwaway keys from the openssl command; the keys never leave the temporary folder.
