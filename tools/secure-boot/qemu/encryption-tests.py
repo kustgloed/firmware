@@ -27,7 +27,7 @@ QEMU_DIR = Path(__file__).resolve().parent
 TABLE, NVS, OTADATA, APP0, STAGE, COMMAND, APP1, FILES = 0x8000, 0x9000, 0xE000, 0x10000, 0x1F1000, 0x1F5000, 0x200000, 0x3E1000
 SLOT, SECTOR, STAGE_SIZE, FILES_SIZE, NVS_SIZE = 0x1E1000, 0x1000, 0x4000, 0x1F000, 0x5000
 RECORD_SECTOR, RECORD = SLOT - SECTOR, SLOT - 256
-REPORT, UPDATE, RETURN, CRASH_UNCONFIRMED, CRASH_CONFIRMED, DAMAGED_UPDATE = range(6)
+REPORT, UPDATE, RETURN, CRASH_UNCONFIRMED, CRASH_CONFIRMED, DAMAGED_UPDATE, STRESS = range(7)
 START_FREE, STOP_FREE = 15 * 1024 ** 3, 10 * 1024 ** 3  # disk space for a start, and when a run is stopped
 IDLE = r"KT idle"
 CUT = r"KT CUT .*"
@@ -96,11 +96,11 @@ class Unit:
     def flip(self, at):
         self.flash[at] ^= 0x01
 
-    def command(self, action=REPORT, cut=None):
+    def command(self, action=REPORT, cut=None, race=0):
         """cut: partition, "erase" or "write", offset or None, how many times it must match, 0 before / 1 after or halfway / 2 half is lost."""
         label, kind, offset, number, after = cut or ("", "erase", None, 0, 0)
-        self.put(COMMAND, struct.pack("<4sIIIII16s", b"KTS1", action, number, 1 if kind == "erase" else 2, 0xFFFFFFFF if offset is None else offset,
-                                      after, label.encode()), encrypted=False)
+        self.put(COMMAND, struct.pack("<4sIIIII16sI", b"KTS1", action, number, 1 if kind == "erase" else 2, 0xFFFFFFFF if offset is None else offset,
+                                      after, label.encode(), race), encrypted=False)
 
     def boot(self, until=IDLE, seconds=90):
         """Power on, then cut the power when the pattern appears. Returns the serial output of this run."""
@@ -616,6 +616,72 @@ def update_lost(part):
 
 for part in LOST_WRITES:
     case("update", "a silently lost write is found by the read-back; app0 stays", f"update-lost-{part}")(update_lost(part))
+
+
+# --- files read beside the record of app1: both lie in the flash page 0x3E0000 ---
+FORCED, HELD, FAULT, STRESS_JSON, STRESS_FILES, STRESS_PLAIN = range(1, 7)
+RACES = {"forced": (FORCED, 0), "held": (HELD, 4), "fault": (FAULT, 21)}  # expected result of the first try
+
+
+def check_race(text, what, result):
+    """A refusal keeps app0 selected, and the next try completes: no lock and no owner is left behind."""
+    found = re.search(rf"KT race {what} result=(\d+) boot=(\w+)", text)
+    check(found, "the race did not run")
+    slot = "app0" if result else "app1"
+    check(found.groups() == (str(result), slot), f"first try: result={found[1]} boot={found[2]}, not result={result} boot={slot}")
+    check("KT second swap=4 upload=4\n" in text, "a second activation was not refused as busy")
+    files = re.search(r"KT files reads=(\d+) bad=(\d+)", text)
+    check(files and int(files[1]) and files[2] == "0", "a file was read wrong")
+    return f"first try result={result}, boot={slot}; no wrong file read; second activation busy; app1 starts"
+
+
+def race_commit(kind):
+    def run(lab, name):
+        race, result = RACES[kind]
+        u = lab.unit(name, "home")
+        u.command(UPDATE, race=race)
+        text = u.boot(until=r"KT ready slot=app1[\s\S]*KT idle|KT update result=[1-9]\d*[\s\S]*KT idle", seconds=300)
+        done = check_race(text, "update", result)
+        check("KT during upload swap=4\n" in text, "a return during the upload was not refused as busy")
+        check(started(text, "app1"), "app1 did not start")
+        return done
+    return run
+
+
+def race_return(kind):
+    def run(lab, name):
+        race, result = RACES[kind]
+        u = lab.updated(name)
+        u.command(RETURN)
+        check("KT ready slot=app0" in u.boot(until=r"KT ready slot=app0[\s\S]*KT idle", seconds=120), "no return to app0")
+        u.command(RETURN, race=race)
+        text = u.boot(until=r"KT ready slot=app1[\s\S]*KT idle|KT return result=[1-9]\d*[\s\S]*KT idle", seconds=120)
+        done = check_race(text, "return", result)
+        check(started(text, "app1"), "app1 did not start")
+        return done
+    return run
+
+
+def race_stress(race):
+    def run(lab, name):
+        u = lab.updated(name)
+        u.command(RETURN)
+        u.boot(until=r"KT ready slot=app0[\s\S]*KT idle", seconds=120)
+        u.command(STRESS, race=race)
+        text = u.boot(seconds=180)
+        found = re.search(r"KT files (.*)\n[\s\S]*KT stress (.*)", text)
+        check(found, "the stress did not end")
+        check("bad=0" in found[1] and "bad=0 failed=0" in found[2], f"wrong reads: files {found[1]}; record {found[2]}")
+        return f"files {found[1]}; record {found[2]}"
+    return run
+
+
+for kind, (_, code) in RACES.items():
+    wanted = "the commit completes" if code == 0 else f"the commit is refused with result={code}, app0 stays, the next try completes"
+    case("race", wanted, f"race-commit-{kind}")(race_commit(kind))
+    case("race", wanted.replace("commit", "return to app1"), f"race-return-{kind}")(race_return(kind))
+for kind, race in (("json", STRESS_JSON), ("files", STRESS_FILES), ("plain", STRESS_PLAIN)):
+    case("race", "20 s of record reads beside file reads, none wrong", f"race-stress-{kind}")(race_stress(race))
 
 
 # --- recovery ---

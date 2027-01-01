@@ -318,6 +318,26 @@ with enough memory and disk for QEMU, Docker and the images.
 - A chip has no image file: its cache reads the flash chip itself, and ESP-IDF waits until a write has ended. That
   follows from the source code. No update has run on an encrypted chip yet.
 
+### Files read beside the update record
+
+ESP-IDF reads an encrypted partition through a 64 KiB page: map, copy, unmap. It does not count a second task that uses
+the same page. The record of `app1` (0x3E0F00) and the start of `spiffs` (0x3E1000) share the page 0x3E0000.
+
+- Normally the web task (priority 10) ends its read before the loop task (priority 1) continues. But a task keeps an
+  inherited priority until it holds no mutex at all. A file read holds the LittleFS lock, and often the JSON lock too. After
+  the web task has waited for one of them, or for the mapping lock, both tasks can run at priority 10 and alternate.
+- Then the record could read wrong: a good update or a return to `app1` was refused. A file read could fail the same way.
+  Each refusal kept the running slot.
+- `wled00/kite_flash_read.cpp` lets one task at a time read an encrypted partition. The linker option
+  `--wrap=esp_partition_read` sends LittleFS and the Update library through it as well.
+  A reader that cannot get the flash within a second ends with an error: an update or a return answers busy and changes no
+  selection. After its read a task lets a waiting task run first, so a long file read cannot hold up a commit.
+- The record of `app0` shares its page with `kitestage`. Only the start of the firmware reads `kitestage`, before any other task
+  reads flash, so nothing can collide there.
+
+The `race` cases force that order of steps in a real update and a real return, hold the lock for too long, fail a read under
+the lock, try a second activation, and read both areas for 20 s without forcing anything. The forced cases fail without the lock.
+
 ### What a changed ciphertext does
 
 Someone without the key cannot choose the new plaintext, but every changed 16-byte block becomes noise. Results in QEMU:
@@ -354,12 +374,11 @@ QEMU rewrites the image file. It does not show that the ROM secure download mode
   with interrupts on, and its tick counter stood still. "the cut was not reached", "the update did not complete" or
   "no start from app1" with a log that just stops mean such a hang. It fails its case and never counts as a pass.
   Repeat the case with `--only`.
-- The update record of `app1` (0x3E0F00) and the start of `spiffs` (0x3E1000) share one 64 KiB page. ESP-IDF 5.5.4 maps
-  an encrypted page for a read, and a second task that reads the same page uses that mapping without being counted. When
-  the first task ends its read, the page is gone for the second one. Two tasks of the same priority got wrong data in
-  QEMU this way. The web server task has a higher priority than the loop task, which prevents it, except while a wait
-  for the JSON lock raises the priority of the loop task. No update was refused in these tests.
 - No update has run on a chip with flash encryption.
+- The flash read lock has run in QEMU and in the host test only, never on a chip. What a chip does on a read of an unmapped
+  page is not known: QEMU returned other data, a chip may also report a cache error and restart.
+- The lock covers `esp_partition_read()`. Code that calls `esp_partition_mmap()` itself is not covered; in this firmware only the
+  ESP-IDF update functions do that, for `otadata` and the image, which share no page with a file.
 
 ## Limits
 

@@ -15,7 +15,8 @@ import re
 import sys
 
 ROOT = Path(__file__).resolve().parents[3]
-FLAGS = ["-DARDUINO_USB_CDC_ON_BOOT=0", "-Wl,--wrap=esp_wifi_start", "-Wl,--wrap=esp_partition_erase_range", "-Wl,--wrap=esp_partition_write"]
+FLAGS = ["-DARDUINO_USB_CDC_ON_BOOT=0", "-Wl,--wrap=esp_wifi_start", "-Wl,--wrap=esp_partition_erase_range", "-Wl,--wrap=esp_partition_write",
+         "-Wl,--wrap=spi_flash_mmap", "-Wl,--wrap=spi_flash_munmap"]
 
 
 def lines(values):
