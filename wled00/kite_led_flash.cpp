@@ -21,6 +21,7 @@ namespace {
 bool scheduling() { return xTaskGetSchedulerState() == taskSCHEDULER_RUNNING; }
 struct Os {
   uint32_t now() { return millis(); }
+  bool mayWait() { return xPortCanYield(); }
   void pause() { if (scheduling()) vTaskDelay(1); else esp_rom_delay_us(1000); }
   void hold() { vTaskSuspendAll(); }
   void release() { xTaskResumeAll(); }

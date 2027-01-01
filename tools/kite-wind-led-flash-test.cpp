@@ -34,6 +34,11 @@ class Core {
     done_[self] = true;
     next();
   }
+  // The running task keeps the core for so long, as a signature check in the web task does. A transfer goes on meanwhile.
+  void busy(uint32_t length) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    while (length--) tick();
+  }
   void send() { assert(!sending && held == 0); sending = true; left_ = length_; }
 
   std::atomic<uint32_t> ms{0};
@@ -46,12 +51,15 @@ class Core {
  private:
   static const int ORDERED = 14;
   void wait(std::unique_lock<std::mutex>& lock, int self) { changed_.wait(lock, [&] { return turn_ == self; }); }
-  void next() {
+  void tick() {
     ms++;
     if (sending) {
       if (cacheOff) garbled++;
       else if (left_ && --left_ == 0) { sending = false; ended(context); }
     }
+  }
+  void next() {
+    tick();
     if (held && turn_ >= 0) return;
     turn_ = count_ < ORDERED ? order_ >> count_ & 1 : 1 - turn_;
     count_++;
@@ -68,6 +76,7 @@ class Core {
 };
 
 static thread_local int self;
+static bool interrupts = true;
 static bool preempted = true;  // the flash task can run between any two lines of transferStarts()
 struct Os {
   Core& core;
@@ -75,6 +84,7 @@ struct Os {
     if (self == LOOP && preempted) core.step(LOOP);
     return core.ms;
   }
+  bool mayWait() { return interrupts; }
   void pause() { assert(core.held == 0); core.step(self); }
   void hold() { core.held++; }
   void release() { assert(core.held > 0); core.held--; }
@@ -83,7 +93,8 @@ struct Os {
 struct Outcome { int garbled, refused, frames, flashSteps; uint32_t ms; };
 
 // frames and steps: how many of each. ordered false: as before, the flash does not look at the transfer.
-static Outcome run(unsigned first, bool ordered, int frames, int steps, uint32_t length) {
+// busy: the flash task computes for so long before every step.
+static Outcome run(unsigned first, bool ordered, int frames, int steps, uint32_t length, uint32_t busy = 0) {
   Core core(first, length);
   Os os{core};
   KiteLedFlash::Order<Os> order(os);
@@ -109,6 +120,7 @@ static Outcome run(unsigned first, bool ordered, int frames, int steps, uint32_t
     core.begin(FLASH);
     for (int i = 0; i < steps; i++) {
       core.step(FLASH);
+      core.busy(busy);
       if (ordered && !order.flashMayStart()) { refused++; continue; }
       core.held++;  // the flash driver suspends the scheduler too, then the cache is off
       core.cacheOff = true;
@@ -140,6 +152,16 @@ int main() {
   printf("  orders with a garbled frame: %d without the order, %d with it; longest run %u steps\n", without, with, longest);
   assert(without > 0 && with == 0);
 
+  // A long calculation can stop the loop between its mark and the start of the transfer. That transfer is late, not stuck.
+  int late = 0;
+  for (unsigned first = 0; first < 1u << 8; first++) {
+    const Outcome o = run(first, true, 3, 3, 2, 2 * KiteLedFlash::WAIT_MS);
+    assert(o.garbled == 0 && o.frames == 3);
+    late += o.refused;
+  }
+  printf("  flash steps refused after a long calculation: %d\n", late);
+  assert(late == 0);
+
   // Frames without a gap do not keep the flash waiting.
   preempted = false;  // the next frame starts at the moment that the last one ends
   for (uint32_t length = 1; length <= 9; length++) {
@@ -153,6 +175,19 @@ int main() {
   const Outcome stuck = run(0, true, 1, 3, 0);
   assert(stuck.garbled == 0 && stuck.refused == 3 && stuck.flashSteps == 0);
   assert(stuck.ms < 2 * KiteLedFlash::WAIT_MS);  // only the first one waits
+  // A stuck transfer that was stopped: the next one counts from the start again.
+  {
+    Core core(0, 0);
+    Os os{core};
+    KiteLedFlash::Order<Os> order(os);
+    interrupts = false;  // with interrupts off no transfer can end, so waiting would be useless
+    self = FLASH;
+    order.transferStarts();
+    assert(!order.flashMayStart() && core.held == 0 && core.ms == 0);
+    order.transferEnded();
+    assert(order.flashMayStart() && core.held == 1);
+    interrupts = true;
+  }
   puts("LED and flash order tests passed");
   return 0;
 }
