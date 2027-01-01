@@ -3,8 +3,10 @@
 
 // LED current limit of the map. It counts the bytes that go to the LEDs, just before they leave, so no
 // setting, server answer or protocol takes part in it. No build flag changes it.
+// It holds only while one task writes the LED buffer and starts the transfers; WS2812FX::show() sees to that.
 // It limits the calculated average current of a frame that arrives intact. It is not a measurement, and it does
-// not cover a short circuit, a failed LED, garbled data or other firmware.
+// not cover a short circuit, a failed LED, garbled data or other firmware. Checked on a host with a fake LED driver,
+// not on a controller.
 // Pure logic with no Arduino includes, so it is host-tested.
 #pragma once
 #include <stdint.h>

@@ -472,6 +472,8 @@ void handleNotifications()
     notify(notificationSentCallMode,true);
   }
 
+  if (strip.isShowRequested()) strip.show(); // AI: a frame that another task asked for
+
   if (e131NewData && millis() - strip.getLastShow() > 15)
   {
     e131NewData = false;

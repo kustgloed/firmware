@@ -93,7 +93,9 @@ Setup and network faults take priority. Otherwise the latest error remains until
 
 ## Current limit
 
-`wled00/kite_current.h` limits the calculated current of every frame, just before it goes to the LEDs. It adds all channel values of the 52 LEDs. Above 1999, about 7.8 fully lit channels, it multiplies every channel by one factor and rounds down. Server tracks, the lamp test, the status lamp, presets, the JSON API and realtime protocols all pass this point. No setting, server answer or build flag changes it.
+`wled00/kite_current.h` limits the calculated current of every frame, just before it goes to the LEDs. It adds all channel values of the 52 LEDs. Above 1999, about 7.8 fully lit channels, it multiplies every channel by one factor and rounds down. Server tracks, the lamp test, the status lamp, presets, the JSON API and realtime protocols all pass this point. No setting, server answer or build flag changes it. Only the loop task draws: a request in the web task asks for a frame, and the loop shows it in its next round. So no other task can change the LED data between the limit and the transfer.
+
+Host tests run this path with the real firmware sources and a fake LED driver. The limit is not complete protection, and it has not been checked on a controller or measured yet.
 
 - **Color and brightness:** colors stay the same apart from rounding, and all lamps, the status lamp included, get dimmer together. When lamps flash or fade while the limit acts, the other lamps change brightness a little as well. At 55% it acts from 14 single-color lamps on. A frame with equal lamps never goes dark.
 - **Numbers:** 500 mA for the whole 5 V input, 200 mA for the controller, 25 mA for a fully lit channel and 2 mA for a dark LED. All four are assumptions until they are measured. 500 mA is a planning value, not the rating of any USB port or charger.

@@ -33,5 +33,6 @@ c++ "${flags[@]}" tools/kite-wind-proto-test.cpp "$um/render_proto.cpp" "$out"/*
 "$out/proto" ${1+"$1"}  # optional directory of server-written samples
 c++ "${flags[@]}" tools/kite-wind-render-test.cpp "$um/render_engine.cpp" "$um/render_proto.cpp" "$out"/*.o -o "$out/render"
 "$out/render"
+tools/host-led/run.sh "$out/led" "$out"
 echo "All firmware host tests passed."
 # AI: end
