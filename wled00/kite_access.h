@@ -365,7 +365,7 @@ class RecoveryGesture {
 };
 
 // Public: PIN page, captive entry, their assets and lock. Wifi: station page, scan and save.
-// UpdatePage: support update form. UpdateUpload: firmware upload. General: anything else.
+// UpdatePage: support update form and lamp test. UpdateUpload: firmware upload. General: anything else.
 enum class Endpoint : uint8_t { Public, Wifi, UpdatePage, UpdateUpload, General };
 
 // Local access rule per state. unlocked: this client holds the PIN session. otaOk: OTA password given

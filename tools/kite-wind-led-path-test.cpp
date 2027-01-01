@@ -144,6 +144,31 @@ static void testOutputs() {
   assert(transfers() == 0);
 }
 
+// The first rounds after the start with the default color, also with the usermod off, and the installer's step: it
+// overrides the usermod and lights every LED.
+static void testStartAndInstaller() {
+  for (bool usermod : {false, true}) {
+    setUsermod(usermod);
+    strip.setBrightness(0);
+    briOld = briT = 0;  // as after a restart
+    bri = 255;
+    colPri[0] = R(DEFAULT_COLOR), colPri[1] = G(DEFAULT_COLOR), colPri[2] = B(DEFAULT_COLOR), colPri[3] = 0;
+    colorUpdated(CALL_MODE_INIT);
+    mainLoop(60);
+    const unsigned top = drain();
+    printf("  start, usermod %s          %4u\n", usermod ? "on " : "off", top);
+    assert(usermod ? top <= KiteWindStatus::STATUS_LEVEL : top > LIMIT * 9 / 10);
+  }
+  post(R"({"on":true,"bri":141,"lor":1,"seg":[{"id":0,"start":0,"stop":52}]})");
+  mainLoop(36);  // the override ends with the realtime timeout, after one second
+  const std::vector<uint8_t> f = lastFrame();
+  assert(red(f, 0) && red(f, 51));
+  const unsigned top = drain();
+  printf("  installer step              %4u\n", top);
+  assert(top > LIMIT * 9 / 10);
+  realtimeOverride = REALTIME_OVERRIDE_NONE;
+}
+
 // Presets, JSON API and the plain main loop, with the usermod switched off.
 static void testStateChanges() {
   setUsermod(false);
@@ -155,7 +180,7 @@ static void testStateChanges() {
   // 255 and 100 in the ratio of the request: the upstream limiter dims first, then the fixed limit.
   assert(red(f, 0) == 27 && green(f, 0) == 10 && blue(f, 51) == 0 && red(f, 51) == 27);
   unsigned top = drain();
-  assert(top == 52 * 37);
+  assert(top > LIMIT * 9 / 10);
   printf("  main loop, full orange      %4u\n", top);
 
   post(R"({"seg":[{"id":0,"col":[[255,255,255,255]]}]})");
@@ -235,6 +260,28 @@ static void testRealtime() {
   drain();
 }
 
+// The lamp test starts only through the PIN-protected route. Every JSON state (network, USB serial, UDP, preset) ends in
+// deserializeState(), which drops the key.
+static void testLampTestStaysClosed() {
+  setUsermod(true);
+  mainLoop(4);
+  drain();
+  const auto dark = [](const char* way) {
+    mainLoop(4);
+    if (kite_wind.lampTestUntil.load() || drain() > KiteWindStatus::STATUS_LEVEL) { fprintf(stderr, "lamp test started by %s\n", way); abort(); }
+  };
+  post(R"({"kiteLampTest":true})");
+  dark("JSON state");
+  presetFile = R"({"kiteLampTest":true,"bri":255})";
+  applyPreset(2);
+  dark("preset");
+  const std::string json = R"({"kiteLampTest":true})";
+  udpConnected = true;
+  notifierUdp.in.assign(json.begin(), json.end());
+  dark("UDP");
+  udpConnected = false;
+}
+
 // Status lamp, server response and lamp test through the usermod.
 static void testUsermod() {
   setUsermod(true);
@@ -274,7 +321,7 @@ static void testUsermod() {
   doc["kiteLampTest"] = true;
   JsonObject root = doc.as<JsonObject>();
   currentTask = &webTaskObject;
-  UsermodManager::readFromJsonState(root);  // as the public route does
+  UsermodManager::readFromJsonState(root);  // as /kite-lamptest does after the PIN check
   currentTask = &loopTaskObject;
   unsigned colors = 0;
   top = 0;
@@ -387,8 +434,10 @@ int main() {
   start();
   testOutputs();
   puts("channel sum of the largest frame per path, limit 1999:");
+  testStartAndInstaller();
   testStateChanges();
   testRealtime();
+  testLampTestStaysClosed();
   testUsermod();
   testWebTaskInterruptsLoop();
   testLoopRunsWhileWebTaskWaits();

@@ -24,7 +24,7 @@ constexpr uint32_t LED_COUNT = 52;       // known: status lamp and 51 spots
 // Policy. Sum of all channel values of one frame that fits the supply; 255 is one fully lit channel.
 static_assert(SUPPLY_MA > CONTROLLER_MA + LED_COUNT * IDLE_MA, "nothing is left for light");
 constexpr uint32_t MAX_CHANNEL_SUM = (SUPPLY_MA - CONTROLLER_MA - LED_COUNT * IDLE_MA) * 255 / CHANNEL_MA;
-static_assert(MAX_CHANNEL_SUM >= LED_COUNT * 4, "every channel can show a little light");
+static_assert(MAX_CHANNEL_SUM >= LED_COUNT * 4, "no channel of a full frame is rounded to 0");
 
 inline uint32_t channelSum(uint32_t c) { return (c >> 24) + (c >> 16 & 255) + (c >> 8 & 255) + (c & 255); }
 

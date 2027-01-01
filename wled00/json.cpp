@@ -498,6 +498,7 @@ bool deserializeState(JsonObject root, byte callMode, byte presetId)
     stateChanged = true;
   }
 
+  root.remove(F("kiteLampTest")); // AI: only the PIN-protected /kite-lamptest starts the lamp test
   UsermodManager::readFromJsonState(root);
 
   loadLedmap = root[F("ledmap")] | loadLedmap;

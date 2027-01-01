@@ -40,6 +40,8 @@
 			.tile span { color: #b9c9dc; font-size: 14px; }
 			button.tile { width: 100%; text-align: left; font: inherit; font-size: 16px; border-radius: 16px; background: #12264180; border: 1px solid #24406a; padding: 16px; }
 			.msg { font-size: 13px; color: #8ea3bd; margin-top: 4px; min-height: 1.2em; }
+			input { width: 100%; background: #0b1a2e; color: #eaf2fb; border: 1px solid #24406a; border-radius: 10px; padding: 12px; margin: 10px 0 0; font-size: 20px; letter-spacing: 3px; text-align: center; }
+			form .go { width: 100%; margin-top: 12px; }
 			.hide { display: none; }
 			footer { text-align: center; font-size: 13px; color: #8ea3bd; padding: 0 16px 24px; }
 			/* Hidden until one of the two screens is shown. */
@@ -74,6 +76,12 @@
 			<a class="card tile" href="./kite-data.htm"><b data-t="dataT"></b><span data-t="dataS"></span></a>
 			<a class="card tile" data-site="status-lamp/" target="_blank" rel="noopener noreferrer"><b data-t="lampT"></b><span data-t="lampS"></span></a>
 			<button type="button" class="card tile" id="test"><b id="testT"></b><span data-t="testS"></span><div class="msg" id="testM"></div></button>
+			<form class="card hide" id="pinF">
+				<label for="pin" data-t="pinAsk"></label>
+				<input type="password" id="pin" maxlength="8" minlength="8" pattern="[A-Za-z0-9]{8}" autocomplete="off" required>
+				<button type="submit" class="go" data-t="pinGo"></button>
+				<div class="msg" id="pinM"></div>
+			</form>
 			<div class="card tile"><b data-t="wifiT"></b><span data-t="wifiS"></span></div>
 		</div>
 
@@ -98,6 +106,7 @@
 					lampT: 'Statuslamp-codes', lampS: 'Handleiding voor het knipperen van de lamp',
 					testT: 'Lampen testen', testStop: 'Test stoppen', testS: 'Alle lampen wisselen 20 seconden van kleur en gaan daarna uit',
 					testOn: 'Test loopt, nog {n} s', testErr: 'Test starten mislukt',
+					pinAsk: 'Vul de pincode van de sticker in om de lampen te testen.', pinGo: 'Verder', pinErr: 'De pincode klopt niet of is even geblokkeerd',
 					wifiT: 'Ander wifi-netwerk?', wifiS: 'Houd de resetknop op de controller 10 seconden ingedrukt en laat los. De controller start opnieuw in de instelmodus.',
 					codes: ['', 'Server niet bereikbaar', 'Geen wifi-verbinding', 'Instellingen onvolledig', 'Apparaatsleutel geweigerd',
 						'Fout van de server', 'Ongeldig antwoord', 'Gegevens verouderd', 'Weergegevens niet beschikbaar',
@@ -120,6 +129,7 @@
 					lampT: 'Status lamp codes', lampS: 'Manual for the blinking lamp',
 					testT: 'Test lamps', testStop: 'Stop test', testS: 'All lamps change colour for 20 seconds, then switch off',
 					testOn: 'Test running, {n} s left', testErr: 'Could not start the test',
+					pinAsk: 'Enter the PIN code from the sticker to test the lamps.', pinGo: 'Continue', pinErr: 'The PIN code is wrong or is blocked for a while',
 					wifiT: 'Other Wi-Fi network?', wifiS: 'Hold the reset button on the controller for 10 seconds, then release. The controller restarts in setup mode.',
 					codes: ['', 'Server unreachable', 'No Wi-Fi connection', 'Incomplete settings', 'Device key rejected',
 						'Server error', 'Invalid response', 'Data out of date', 'Weather data unavailable',
@@ -169,12 +179,25 @@
 			poll();
 			setInterval(poll, 5000);
 			// Lamp test: the controller cycles every lamp through the test colours for TEST_S seconds.
+			// It needs the PIN session: without one the controller refuses (403) and this page asks for the PIN.
 			function sendTest(on) {
-				return fetch('/kite-lamptest?on=' + (on ? 1 : 0), { method: 'POST' }).then(r => { if (!r.ok) throw 0; });
+				return fetch('/kite-lamptest?on=' + (on ? 1 : 0), { method: 'POST' }).then(r => { if (!r.ok) throw r.status; });
 			}
+			const pinF = document.getElementById('pinF'), pin = document.getElementById('pin'), pinM = document.getElementById('pinM');
 			document.getElementById('test').onclick = () => {
 				const on = testEnd <= Date.now(), m = document.getElementById('testM');
-				sendTest(on).then(() => { testEnd = on ? Date.now() + TEST_S * 1000 : 0; tick(); }).catch(() => { m.textContent = T[kiteLang()].testErr; });
+				sendTest(on).then(() => { testEnd = on ? Date.now() + TEST_S * 1000 : 0; tick(); }).catch(e => {
+					if (e !== 403) { m.textContent = T[kiteLang()].testErr; return; }
+					pinF.classList.remove('hide'); pinM.textContent = ''; pin.focus();
+				});
+			};
+			// The PIN page's own request opens the session; its answer, another page, is not used.
+			pinF.onsubmit = e => {
+				e.preventDefault();
+				const body = new URLSearchParams({ PIN: pin.value });
+				pin.value = '';
+				fetch('/settings', { method: 'POST', body }).then(r => { if (!r.ok) throw 0; pinF.classList.add('hide'); document.getElementById('test').onclick(); })
+					.catch(() => { pinM.textContent = T[kiteLang()].pinErr; });
 			};
 			// The controller reports the seconds left, so a reloaded page shows a running test again.
 			function testSync(left) {

@@ -97,14 +97,16 @@ Setup and network faults take priority. Otherwise the latest error remains until
 
 Host tests run this path with the real firmware sources and a fake LED driver. The limit is not complete protection, and it has not been checked on a controller or measured yet.
 
-- **Color and brightness:** colors stay the same apart from rounding, and all lamps, the status lamp included, get dimmer together. When lamps flash or fade while the limit acts, the other lamps change brightness a little as well. At 55% it acts from 14 single-color lamps on. A frame with equal lamps never goes dark.
-- **Numbers:** 500 mA for the whole 5 V input, 200 mA for the controller, 25 mA for a fully lit channel and 2 mA for a dark LED. All four are assumptions until they are measured. 500 mA is a planning value, not the rating of any USB port or charger.
+- **Color and brightness:** colors stay the same apart from rounding, and all lamps, the status lamp included, get dimmer together. When lamps flash or fade while the limit acts, the other lamps change brightness a little as well. At 55% it acts from 14 single-color lamps on. In a frame with equal lamps no lit channel is rounded to 0. How readable a dimmed map is has not been checked.
+- **Numbers:** 500 mA for the whole 5 V input, 200 mA for the controller, 25 mA for a fully lit channel and 2 mA for a dark LED. All four are cautious assumptions for the bench. They are not measured and approve no power source. 500 mA is a planning value, not the rating of any USB port or charger.
 - **Stored settings:** every local output drives 52 LEDs from pixel 0 as type 22 or 30, and only the first local output is driven. Less than 100 mA per LED becomes 100. A total of 0 or above 500 mA becomes 500. This applies to the configuration file, the settings page, the JSON API and the [reset wipe](#reset-wipe). Stricter values stay.
 - **Not covered:** a short circuit, a failed LED, garbled data on the LED line, and other firmware. While the firmware hangs, restarts or is stopped, the LEDs keep their last frame. That frame is within the limit if it arrived whole; an interrupted frame can mix with the one before it, up to twice the light. The current inside one dimming cycle of the LEDs is higher than its average. Suitable hardware protection stays necessary.
 
 ## Lamp test
 
-`POST /json/state {"kiteLampTest":true}` starts a local test on every pixel except the status lamp. The lamps show orange, red, yellow, green and blue for two seconds each, at most at 50% level, for 20 seconds. The [current limit](#current-limit) dims them further. `false` ends the test.
+`POST /kite-lamptest?on=1` starts a local test on every pixel except the status lamp. The lamps show orange, red, yellow, green and blue for two seconds each, at most at 50% level, for 20 seconds. The [current limit](#current-limit) dims them further. `on=0` ends the test.
+
+The test needs the PIN session, like the update page, and is refused (403) without one and during the Wi-Fi setup. The home page then asks for the PIN from the sticker, opens the session and starts the test. This route is the only way to start it: the JSON state (network, USB serial, UDP and presets) drops `kiteLampTest`.
 
 ## Diagnostics
 

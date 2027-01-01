@@ -154,6 +154,63 @@ describe('welcome page', () => {
     assert.match(html, /id="start"/);
   });
 
+  // Runs the page script with a fake document. fetch answers from the list of [path, status].
+  function runPage(answers) {
+    const els = {}, calls = [];
+    const el = (id) => els[id] || (els[id] = { id, value: '', textContent: '', classes: new Set(/^(welcome|home|sFix|pinF)$/.test(id) ? ['hide'] : []), focus() {},
+      get classList() { const c = this.classes; return { contains: (n) => c.has(n), remove: (n) => c.delete(n), add: (n) => c.add(n),
+        toggle: (n, on) => { if (on === undefined ? !c.has(n) : on) c.add(n); else c.delete(n); } }; } });
+    const ctx = { document: { getElementById: el, hidden: false }, location: { hash: '#home' }, localStorage: { getItem: () => null, setItem() {} },
+      window: {}, setInterval() {}, setTimeout() {}, clearTimeout() {}, URLSearchParams, kiteLang: () => 'en', kiteLinks() {},
+      kiteI18n: (T, paint) => { ctx.T = T; const r = () => paint('en'); return r; },
+      fetch: (url, o) => { calls.push([url, o && o.method, o && o.body && String(o.body)]);
+        if (url === '/kite-status') return Promise.resolve({ ok: true, json: () => ({ code: 0 }) });
+        const [want, status] = answers.shift();
+        assert.strictEqual(url.split('?')[0], want);
+        return Promise.resolve({ ok: status === 200, status }); } };
+    vm.runInNewContext(html.match(/<script>([\s\S]*?)<\/script>/)[1], ctx);
+    return { el, calls: () => calls.filter((c) => c[0] !== '/kite-status'), T: ctx.T };
+  }
+  const settle = () => new Promise((r) => setTimeout(r, 5));
+  const event = { preventDefault() {} };
+
+  it('asks for the PIN when the lamp test is refused, then starts it', async () => {
+    const page = runPage([['/kite-lamptest', 403], ['/settings', 401], ['/settings', 200], ['/kite-lamptest', 200]]);
+    await settle();
+    assert.ok(page.el('pinF').classes.has('hide'), 'hidden at first');
+    page.el('test').onclick();
+    await settle();
+    assert.ok(!page.el('pinF').classes.has('hide'), 'shown after the refusal');
+    assert.strictEqual(page.el('testM').textContent, '');
+    page.el('pin').value = 'WRONGPIN';
+    page.el('pinF').onsubmit(event);
+    await settle();
+    assert.strictEqual(page.el('pinM').textContent, 'The PIN code is wrong or is blocked for a while');
+    assert.strictEqual(page.el('pin').value, '', 'the field is cleared');
+    page.el('pin').value = 'GOODPIN1';
+    page.el('pinF').onsubmit(event);
+    await settle();
+    assert.ok(page.el('pinF').classes.has('hide'));
+    assert.match(page.el('testM').textContent, /Test running/);
+    assert.deepStrictEqual(page.calls(), [['/kite-lamptest?on=1', 'POST', undefined], ['/settings', 'POST', 'PIN=WRONGPIN'],
+      ['/settings', 'POST', 'PIN=GOODPIN1'], ['/kite-lamptest?on=1', 'POST', undefined]]);
+  });
+
+  it('starts at once in an open session, and reports another failure as an error', async () => {
+    let page = runPage([['/kite-lamptest', 200]]);
+    await settle();
+    page.el('test').onclick();
+    await settle();
+    assert.match(page.el('testM').textContent, /Test running/);
+    assert.ok(page.el('pinF').classes.has('hide'));
+    page = runPage([['/kite-lamptest', 500]]);
+    await settle();
+    page.el('test').onclick();
+    await settle();
+    assert.strictEqual(page.el('testM').textContent, 'Could not start the test');
+    assert.ok(page.el('pinF').classes.has('hide'));
+  });
+
   it('has the same keys in both languages', () => {
     assertSameKeys(html);
   });
@@ -268,13 +325,24 @@ describe('status endpoint', () => {
 });
 
 describe('lamp test endpoint', () => {
-  it('is a public POST that hands kiteLampTest to the usermods', () => {
-    const cpp = fs.readFileSync(path.join(__dirname, '..', 'wled00', 'wled_server.cpp'), 'utf8');
+  const firmware = (name) => fs.readFileSync(path.join(__dirname, '..', 'wled00', name), 'utf8');
+
+  it('is a POST that needs the PIN session before it hands kiteLampTest to the usermods', () => {
+    const cpp = firmware('wled_server.cpp');
     const block = cpp.slice(cpp.indexOf('F("/kite-lamptest")'), cpp.indexOf('AsyncCallbackJsonWebHandler* handler'));
     assert.match(block, /HTTP_POST/);
-    assert.match(block, /KiteAccess::Endpoint::Public/);
-    assert.match(block, /kiteLampTest/);
-    assert.match(block, /UsermodManager::readFromJsonState/);
+    assert.doesNotMatch(block, /KiteAccess::Endpoint::Public/);
+    const at = ['if (!gate(request, KiteAccess::Endpoint::UpdatePage)) return;', '"kiteLampTest"', 'UsermodManager::readFromJsonState'].map((n) => block.indexOf(n));
+    assert.ok(at[0] > 0 && at[0] < at[1] && at[1] < at[2], at.join());
+  });
+
+  it('is the only way in: the JSON state drops the key before the usermods see it', () => {
+    const json = firmware('json.cpp');
+    const drop = json.indexOf('root.remove(F("kiteLampTest"))');
+    assert.ok(drop > 0 && drop < json.indexOf('UsermodManager::readFromJsonState(root)'));
+    const callers = fs.readdirSync(path.join(__dirname, '..', 'wled00')).filter((f) => /\.(cpp|h)$/.test(f) && !/^(html|js)_/.test(f) &&
+      /UsermodManager::readFromJsonState\(\w+\);/.test(firmware(f)));
+    assert.deepStrictEqual(callers.sort(), ['json.cpp', 'wled_server.cpp']);
   });
 });
 
