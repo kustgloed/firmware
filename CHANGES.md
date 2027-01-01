@@ -26,15 +26,17 @@ The base is the upstream **development snapshot 17.0.0-devV5**, pinned to
 | `tools/kite-wind-wipe-test.cpp` | Checks the reset wipe on simulated flash: power cuts in every operation and again during the recovery, repeated crashes, failing and silently wrong erases and writes, damaged, truncated and oversize copies, a missing partition, and every missing identity value. Checks the fixed list of kept settings: user data in every other place, wrong types and ranges, user presets, a stable result when repeated, and the values the installer compares. Checks the configuration backup: valid, invalid, malformed and absent next to every kind of bad configuration, no mixed values, power cuts, and refusals that change nothing. Checks the production server and refused addresses and ports. Each case ends in setup with the same identity and a filesystem without any other byte, or closed. |
 | `tools/kite-wind-update-test.cpp` | Checks signed updates over two simulated flash slots that follow the pinned Arduino Update library: both keys, every changed record byte, image damage, truncation and surplus, sizes up to the full budget, the version table, all splits around the record and the end, disconnects, second file parts, power cuts and flash faults at every operation, old records, and slot swaps. Uses real ECDSA from the `openssl` command with throwaway keys, and files from the signing script. |
 | `tools/kite-wind-flash-read-test.cpp` | Checks the flash read lock: two tasks read one flash page in 4,096 orders of their steps, without the lock (wrong reads) and with it (none). Checks a busy lock and the release after an error. |
+| `tools/kite-wind-led-flash-test.cpp` | Checks the order of LED transfers and flash steps: a loop task and a flash task in more than 5,800 orders of their steps, without the order (garbled frames) and with it (none), frames without a gap, and a transfer that never ends. |
 | `tools/kite-pages-test.js` | Checks the language helpers, the site links with firmware version, the home icon markup, the welcome and hub page, the update page, the root route and the installed version display. Checks the map data route and page, the removed usage report and extra announcement, and the removal of the reset config copy. Checks the signed update form, the return route, the late confirmation and the key table. |
 | `tools/release-check/` | Builds and scans packaged release images in a clean container for all three supported boards. Publishes only the ESP32-C3 images. Passes the commit and its time to the build, checks both in the ESP32-C3 build log, and runs every host test, the notice check and its tests. Rejects an ESP32-C3 release build that allows LAN HTTP. |
 | `tools/release-check/` (radio lock) | Refuses a C3 release build without the radio lock flag. |
 | `tools/release-check/` (flash read lock) | Refuses a C3 release build without the two flags of the flash read lock. |
+| `tools/release-check/` (LED and flash order) | Refuses a C3 release build without the three flags that keep LED transfers and flash steps apart. |
 | `tools/release-check/` (test stubs) | Refuses a C3 release build whose log or ELF carries a QEMU test marker (`__wrap_esp_wifi_start`, `qemu_stub`, `ARDUINO_USB_CDC_ON_BOOT=0`, `--wrap=esp_wifi_start`). |
 | `tools/release-check/` (update keys) | Adds the explicit `--signed` mode with the two expected key IDs. Refuses an empty, test or unexpected key table in that mode, and any key in the unsigned build check. Requires 40,960 free bytes below the image limit. |
 | `tools/check-notice.py` | Compares the `NOTICE.md` component table with the PlatformIO pins and the vendored folders, refuses unchecked usermods and their dependencies, and lists unverified rows. |
 | `tools/test_check_notice.py` | Tests the notice check. |
-| `tools/test_check_radio.py` | Checks that the release check refuses a C3 build without the radio lock or the flash read lock, and a build with QEMU test markers. |
+| `tools/test_check_radio.py` | Checks that the release check refuses a C3 build without the radio lock, the flash read lock or the order of LED transfers and flash steps, and a build with QEMU test markers. |
 | `tools/test_check_update_keys.py` | Tests the update key and size checks of the release check. |
 | `tools/sign-firmware.py` | Signs a `kite_c3` image, verifies a signed file and prints the public key table. Uses the `openssl` command and never prints key material. |
 | `tools/test_sign_firmware.py` | Tests the signing script with throwaway keys. |
@@ -42,6 +44,7 @@ The base is the upstream **development snapshot 17.0.0-devV5**, pinned to
 | `tools/run-host-tests.sh` (radio lock) | Runs the radio lock host test. |
 | `tools/run-host-tests.sh` (signed updates) | Runs the signed update test. |
 | `tools/run-host-tests.sh` (flash read lock) | Runs the flash read lock test. |
+| `tools/run-host-tests.sh` (LED and flash order) | Runs the test of LED transfers and flash steps. |
 | `tools/run-host-tests.sh` (current limit) | Runs the current limit test. |
 | `tools/run-host-tests.sh` (LED path) | Runs the LED path test. |
 | `tools/partitions-kite-s3.csv` | Supplies the existing ESP32-S3 flash partition layout. |
@@ -50,6 +53,7 @@ The base is the upstream **development snapshot 17.0.0-devV5**, pinned to
 | `platformio_override.sample.ini` | Preserves the upstream examples and adds the three Kustgloed board environments. The ESP32-C3 environment runs the firmware version script. It also turns off the socket server. It sets the C3 button default to GPIO9, the controller's physical button, so the recovery gesture reaches it, and serves the welcome page at the root path. Sets a 55% startup brightness (141). A separate developer environment allows LAN HTTP and uses its own release name. The C3 environments set `KITE_MDNS_HTTP_ONLY`. |
 | `platformio_override.sample.ini` (radio lock) | Turns the radio lock on for the ESP32-C3 build. |
 | `platformio_override.sample.ini` (flash read lock) | Sends every `esp_partition_read()` of the ESP32-C3 build through the flash read lock with the linker option `--wrap`. |
+| `platformio_override.sample.ini` (LED and flash order) | Keeps LED transfers and flash steps apart in the ESP32-C3 build: a flag and the linker option `--wrap` for two functions of the RMT driver. |
 | `VERSION` | Holds the firmware release number. |
 | `tools/kite_version.py` | Defines the firmware version from `VERSION`, the short commit (or `KITE_FW_COMMIT` when the checkout has no commit) and the build environment, and fails the build on an invalid value. Defines the build epoch for the certificate clock floor from `SOURCE_DATE_EPOCH` or the commit time, and fails the build on an invalid or future value. |
 | `wled00/asyncDNS.h` | Holds the lwIP core lock during DNS calls where core locking is enabled. |
@@ -75,6 +79,7 @@ The base is the upstream **development snapshot 17.0.0-devV5**, pinned to
 | `wled00/kite_ntp.h` | Rules for matching time replies and limiting forced resyncs. |
 | `wled00/kite_radio.h` | Adds the radio lock rules: one transmit power setting and no ESP-NOW in a build with `KITE_RADIO_LOCK`. |
 | `wled00/kite_current.h` | Adds the current limit: the assumed numbers in one place, the largest channel sum of a frame, the dimming of a frame above it, and safe replacements for stored LED settings. |
+| `wled00/kite_led_flash.h`, `wled00/kite_led_flash.cpp` | Lets every step of the flash driver wait until a running transfer to the LEDs has ended, and refuses the step when a transfer does not end. A flash step turns the cache off and delays the refill of the LED transmitter, which then repeats old data along the chain. Takes effect with the linker option `--wrap`, like the flash read lock. |
 | `wled00/bus_manager.h` | Forces every local output to the 52 LEDs of the map and a strip type with one byte per channel, and replaces unsafe current values, for every source of a configuration. |
 | `wled00/bus_manager.cpp` | Applies the current limit to the driver's buffer as the last step before both calls of the LED driver. Drives only the first local output. Sends a dark frame before an output is removed. |
 | `wled00/FX_fcn.cpp`, `wled00/FX.h`, `wled00/udp.cpp` | Let only the loop task write the LED buffer and start a transfer. `show()` in another task asks for a frame, and the next round of the loop shows it. Before, a live-mode request of the web task could change the buffer after the current limit. |

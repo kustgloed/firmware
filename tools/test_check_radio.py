@@ -33,6 +33,19 @@ class ReadLockTests(unittest.TestCase):
         release_check.require_read_lock("g++ -DKITE_FLASH_READ_LOCK -c a.cpp\ng++ -Wl,--wrap=esp_partition_read a.o\n")
 
 
+class LedFlashOrderTests(unittest.TestCase):
+    FLAGS = ("-DKITE_LED_FLASH_ORDER", "-Wl,--wrap=rmt_new_tx_channel", "-Wl,--wrap=rmt_transmit")
+
+    def test_a_missing_flag_is_refused(self):
+        for missing in self.FLAGS:
+            log = "g++ " + " ".join(flag if flag != missing else flag + "_x" for flag in self.FLAGS) + " a.cpp"
+            with self.subTest(log=log), self.assertRaisesRegex(RuntimeError, "flash steps"):
+                release_check.require_led_flash_order(log)
+
+    def test_all_flags_are_accepted(self):
+        release_check.require_led_flash_order("g++ " + " ".join(self.FLAGS) + " a.cpp\n")
+
+
 class QemuMarkerTests(unittest.TestCase):
     def test_qemu_markers_are_refused(self):
         for log in ("g++ -Wl,--wrap=esp_wifi_start a.o", "cc -c qemu_stub.c", "g++ -DARDUINO_USB_CDC_ON_BOOT=0 a.cpp",

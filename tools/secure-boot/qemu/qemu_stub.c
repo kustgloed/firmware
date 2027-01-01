@@ -6,8 +6,16 @@
 // Never part of a release build.
 int __wrap_esp_wifi_start(void) { return 0; }
 
-// QEMU emulates no RMT transmitter: the LED driver then logs a flush timeout on every frame, and these lines
-// split the Improv replies on the shared console. Drop all IDF log output in this test build.
+// QEMU emulates no RMT transmitter, so a transfer to the LEDs would never end, and the firmware then refuses every flash
+// step (wled00/kite_led_flash.h). This sends nothing and reports the end at once.
+void kiteLedSent(void);
+int kiteLedSend(void *channel, void *encoder, const void *data, unsigned n, const void *config) {
+  (void)channel; (void)encoder; (void)data; (void)n; (void)config;
+  kiteLedSent();
+  return 0;
+}
+
+// Log lines split the Improv replies on the shared console. Drop all IDF log output in this test build.
 // -DQEMU_KEEP_LOG keeps the log output, for diagnosis runs that do not use the Improv link.
 #ifndef QEMU_KEEP_LOG
 #include <stdarg.h>

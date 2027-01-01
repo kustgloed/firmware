@@ -125,6 +125,12 @@ def require_read_lock(log_text):
         raise RuntimeError("kite_c3: the flash read lock build flags are missing")
 
 
+def require_led_flash_order(log_text):
+    for flag in (r"-DKITE_LED_FLASH_ORDER", r"--wrap=rmt_new_tx_channel", r"--wrap=rmt_transmit"):
+        if not re.search(flag + r"(?!\w)", log_text):
+            raise RuntimeError("kite_c3: the build flags for the order of LED transfers and flash steps are missing")
+
+
 # QEMU-only flags and symbols of the secure-boot test build (tools/secure-boot/qemu). A release must never carry them.
 TEST_BUILD_MARKERS = (
     re.compile(r"__wrap_esp_wifi_start"),
@@ -223,6 +229,7 @@ def build_and_scan(report):
         if profile == "kite_c3":
             require_radio_lock((OUTPUT / "kite_c3.log").read_text(errors="replace"))
             require_read_lock((OUTPUT / "kite_c3.log").read_text(errors="replace"))
+            require_led_flash_order((OUTPUT / "kite_c3.log").read_text(errors="replace"))
             require_no_test_stubs((OUTPUT / "kite_c3.log").read_text(errors="replace"), Path(".pio/build/kite_c3/firmware.elf"))
         # AI: end
         if profile == "kite_c3" and f"+{commit}.kite_c3, build epoch {epoch}" not in (OUTPUT / "kite_c3.log").read_text(errors="replace"):
