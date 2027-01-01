@@ -285,6 +285,8 @@ void WLED::loop()
   }
 #endif
 
+  if (kiteLedRestartDue(kiteUpdateActive())) doReboot = true;  // AI: a transfer to the LEDs does not end, so lamps and flash are blocked
+
   if (doReboot && (!doInitBusses || !configNeedsWrite)) // if busses have to be inited & saved, wait until next iteration
     reset();
 

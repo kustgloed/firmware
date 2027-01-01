@@ -28,10 +28,13 @@ template <class Os> class Order {
     const uint32_t from = os_.now();
     while (waiting_.load() && os_.now() - from < YIELD_MS) os_.pause();
     stuck_.store(false);
+    startedAt_.store(os_.now());
     running_.store(true);
   }
   // From the interrupt at the end of the transfer, or after the transmitter was stopped.
   void transferEnded() { running_.store(false); }
+  bool running() const { return running_.load(); }
+  uint32_t startedAt() const { return startedAt_.load(); }
 
   // Before a flash step. True: no transfer runs, and none can start before the caller calls release() in its Os.
   // False: a transfer does not end. The caller must refuse the step; cutting that transfer could light too much.
@@ -61,6 +64,44 @@ template <class Os> class Order {
   std::atomic<bool> running_{false};
   std::atomic<bool> stuck_{false};
   std::atomic<int> waiting_{0};
+  std::atomic<uint32_t> startedAt_{0};
+};
+
+// Recovery. A stuck transfer leaves the lamps and the flash blocked, and only a new start of the transmitter helps.
+constexpr uint32_t STUCK_MS = 2000;       // a transfer that started so long ago does not end
+constexpr uint32_t STABLE_MS = 600000;    // after so long without one, restarts are allowed again
+constexpr uint32_t MAX_RESTARTS = 3;      // in a row, so a broken unit does not restart for ever
+
+// Memory that survives a restart but not a power cycle.
+struct Restarts {
+  uint32_t magic, count, check;
+  void store(uint32_t n) { magic = MAGIC; count = n; check = ~n; }
+  bool intact() const { return magic == MAGIC && check == ~count; }
+  static constexpr uint32_t MAGIC = 0x4C454431;
+};
+
+class StuckWatch {
+ public:
+  StuckWatch(Restarts& restarts, bool powerOn) : restarts_(restarts) { if (powerOn || !restarts.intact()) restarts.store(0); }
+
+  // From the loop task, which also starts the transfers. So the age of a running one counts here. updating: an update
+  // or a slot swap runs or has selected a slot; then its own end or restart comes first. True once.
+  bool restartDue(uint32_t now, bool running, uint32_t startedAt, bool updating) {
+    if (!polled_) healthySince_ = now;
+    polled_ = true;
+    if (!running || now - startedAt < STUCK_MS) {
+      if (restarts_.count && now - healthySince_ >= STABLE_MS) restarts_.store(0);
+      return false;
+    }
+    if (updating || done_ || restarts_.count >= MAX_RESTARTS) return false;
+    restarts_.store(restarts_.count + 1);
+    return done_ = true;
+  }
+
+ private:
+  Restarts& restarts_;
+  uint32_t healthySince_ = 0;
+  bool polled_ = false, done_ = false;
 };
 }  // namespace KiteLedFlash
 // AI: end

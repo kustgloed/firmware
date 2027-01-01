@@ -176,6 +176,8 @@ Error kiteSwapToOtherSlot() {
   return e;
 }
 
+bool kiteUpdateActive() { return owner.holder || owner.restarting; }
+
 // Arduino would confirm a new image before setup(). markOTAvalid() confirms it at the end of setup() instead;
 // until then the bootloader returns to the previous slot at the next restart.
 extern "C" bool verifyRollbackLater() { return true; }

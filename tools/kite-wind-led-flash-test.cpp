@@ -139,7 +139,43 @@ static Outcome run(unsigned first, bool ordered, int frames, int steps, uint32_t
   return {core.garbled, refused, core.frames, core.flashSteps, core.ms};
 }
 
+// The loop asks every 10 ms. Transfers end until `stuckAt`; the restart is due once, and never beside an update.
+static void testRestart() {
+  using KiteLedFlash::StuckWatch;
+  KiteLedFlash::Restarts memory = {0x12345678, 0xFFFFFFFF, 7};  // any content after power-on
+  const auto live = [&](bool powerOn, uint32_t from, uint32_t stuckAt, uint32_t length, uint32_t updateUntil) {
+    StuckWatch watch(memory, powerOn);
+    uint32_t dueAt = 0;
+    int due = 0;
+    for (uint32_t t = 0; t < length; t += 10) {
+      const bool stuck = t >= stuckAt;
+      if (watch.restartDue(from + t, stuck || t % 20 == 0, from + (stuck ? stuckAt : t), t < updateUntil)) { due++; dueAt = t; }
+    }
+    assert(due <= 1);
+    return dueAt;
+  };
+  assert(live(true, UINT32_MAX - 5000, 1u << 31, 60000, 0) == 0);  // healthy, also when the milliseconds pass zero
+  // One transfer that does not end: a restart after two seconds, and at most three in a row.
+  for (uint32_t i = 0; i < KiteLedFlash::MAX_RESTARTS; i++) {
+    const uint32_t at = live(i == 0, UINT32_MAX - 1000, 500, 60000, 0);
+    assert(at >= 500 + KiteLedFlash::STUCK_MS && at <= 520 + KiteLedFlash::STUCK_MS);
+  }
+  assert(live(false, 0, 500, 60000, 0) == 0);
+  assert(live(true, 0, 500, 60000, 0) != 0);  // a power cycle allows them again
+  // So does a long healthy run, but not a short one.
+  for (uint32_t i = 0; i < KiteLedFlash::MAX_RESTARTS; i++) live(false, 0, 500, 10000, 0);
+  assert(live(false, 0, KiteLedFlash::STABLE_MS / 2, KiteLedFlash::STABLE_MS / 2 + 60000, 0) == 0);
+  assert(live(false, 0, KiteLedFlash::STABLE_MS + 1000, KiteLedFlash::STABLE_MS + 60000, 0) != 0);
+  assert(live(true, 0, 500, 60000, 60000) == 0);  // an update, or one that waits for its own restart
+  const uint32_t after = live(true, 0, 500, 60000, 9000);
+  assert(after == 9000);
+  // A slow loop sees a running transfer every time, but a new one.
+  StuckWatch slow(memory, true);
+  for (uint32_t i = 0; i < 50; i++) assert(!slow.restartDue(i * 3000 + 1, true, i * 3000, false));
+}
+
 int main() {
+  testRestart();
   int without = 0, with = 0;
   uint32_t longest = 0;
   for (unsigned first = 0; first < 1u << 14; first += first < 4096 ? 1 : 7) {

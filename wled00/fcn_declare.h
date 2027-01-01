@@ -487,6 +487,7 @@ inline bool kiteStationAllowed() { return KiteAccess::stationAllowed(kiteDeviceS
 bool kiteSaveMode(KiteAccess::Mode mode);
 void kiteResumeAtBoot();
 // flash wipe behind recovery and factory finish (kite_wipe.cpp)
+bool kiteLedRestartDue(bool updating);  // true once when a transfer to the LEDs does not end (kite_led_flash.h)
 bool kiteMountAtBoot();  // mounts the filesystem after completing a pending wipe; halts when it cannot complete
 bool kiteWipeReady();    // the wipe can complete on this unit; changes nothing
 bool kiteCommitHome();

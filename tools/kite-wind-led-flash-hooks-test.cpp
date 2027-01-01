@@ -14,6 +14,7 @@
 #define CONFIG_FREERTOS_UNICORE 1
 #define IRAM_ATTR
 #define DRAM_ATTR
+#define RTC_NOINIT_ATTR
 typedef int esp_err_t;
 enum { ESP_OK = 0, ESP_FAIL = -1, ESP_ERR_TIMEOUT = 0x107 };
 enum { taskSCHEDULER_SUSPENDED, taskSCHEDULER_NOT_STARTED, taskSCHEDULER_RUNNING };
@@ -26,6 +27,9 @@ struct rmt_tx_channel_config_t {};
 struct rmt_transmit_config_t {};
 struct rmt_tx_done_event_data_t {};
 struct rmt_tx_event_callbacks_t { bool (*on_trans_done)(rmt_channel_handle_t, const rmt_tx_done_event_data_t*, void*); };
+
+enum { ESP_RST_UNKNOWN, ESP_RST_POWERON, ESP_RST_SW = 3 };
+static int esp_reset_reason() { return ESP_RST_POWERON; }
 
 static uint32_t ms = 0;
 static int held = 0;         // scheduler suspended
@@ -146,6 +150,10 @@ int main() {
   assert(!flashStep() && ms == from);
   mapPage();
   assert(heapCheck() == 4242 && ms == from && disturbed == 2);
+  // The loop asks for a restart, but not beside an update.
+  int due = 0;
+  for (from = ms; ms - from < 9000; pass(10)) due += kiteLedRestartDue(ms - from < 5000) ? (assert(ms - from >= 5000), 1) : 0;
+  assert(due == 1);
   // An output change stops it. Flash works again, also when no new channel can be made.
   assert(__wrap_rmt_disable(channel) == ESP_OK && flashStep());
   channelResult = ESP_FAIL;

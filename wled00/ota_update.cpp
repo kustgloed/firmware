@@ -67,6 +67,7 @@ Error kiteUploadFeed(const void*, size_t, const uint8_t*, size_t, bool) { return
 Error kiteUploadCommit(const void*) { return Error::NoKeys; }
 bool kiteUploadEnd(const void*) { return true; }
 Error kiteSwapToOtherSlot() { return Error::NoKeys; }
+bool kiteUpdateActive() { return false; }
 const __FlashStringHelper* kiteUpdateMessage(Error) { return F("This build accepts firmware over USB only."); }
 int kiteUpdateStatus(Error) { return 400; }
 #endif

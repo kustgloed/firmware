@@ -12,6 +12,7 @@
 #include <driver/rmt_tx.h>
 #include <esp_flash.h>
 #include <esp_rom_sys.h>
+#include <esp_system.h>
 
 #ifndef CONFIG_FREERTOS_UNICORE
   #error "kite_led_flash.cpp holds the scheduler of one core only"
@@ -108,11 +109,19 @@ extern "C" __attribute__((weak)) esp_err_t kiteLedSend(rmt_channel_handle_t chan
 }
 extern "C" void kiteLedSent() { order.transferEnded(); }
 
+bool kiteLedRestartDue(bool updating) {
+  RTC_NOINIT_ATTR static KiteLedFlash::Restarts restarts;
+  static KiteLedFlash::StuckWatch watch(restarts, esp_reset_reason() == ESP_RST_POWERON || esp_reset_reason() == ESP_RST_UNKNOWN);
+  return watch.restartDue(millis(), order.running(), order.startedAt(), updating);
+}
+
 extern "C" esp_err_t __wrap_rmt_transmit(rmt_channel_handle_t channel, rmt_encoder_handle_t encoder, const void* data, size_t n, const rmt_transmit_config_t* config) {
   order.transferStarts();
   const esp_err_t result = kiteLedSend(channel, encoder, data, n, config);
   if (result != ESP_OK) order.transferEnded();
   return result;
 }
+#else
+bool kiteLedRestartDue(bool) { return false; }
 #endif
 // AI: end

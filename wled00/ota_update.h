@@ -67,6 +67,7 @@ bool kiteUploadEnd(const void* who);
 void otaPrepareSystem();
 // Selects the other slot for the next start after a full check of its record and image; the caller restarts.
 KiteUpdate::Error kiteSwapToOtherSlot();
+bool kiteUpdateActive();  // an update or swap runs, or has selected a slot and waits for the restart
 const __FlashStringHelper* kiteUpdateMessage(KiteUpdate::Error e);
 int kiteUpdateStatus(KiteUpdate::Error e);
 // AI: end
