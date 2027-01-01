@@ -430,6 +430,35 @@ static void testRequestedFrameIsShown() {
   drain();
 }
 
+// An RGB output sends 156 bytes, so RGBW LEDs behind them keep the light of the last longer frame. A change of the strip
+// type must therefore not leave light in the chain. Adds up what 52 RGBW LEDs hold after every transfer.
+static void testShorterStripType() {
+  setUsermod(false);
+  exitRealtime();
+  mainLoop(2);
+  post(R"({"on":true,"bri":255,"seg":[{"id":0,"start":0,"stop":52,"frz":false,"col":[[0,0,0,0]],"i":[40,52,"FFFFFFFF"]}]})");
+  mainLoop(3);
+  std::vector<uint8_t> chain = lastFrame();
+  assert(chain.size() == 52 * 4 && white(chain, 51));
+  drain();
+  configure(R"({"hw":{"led":{"ins":[{"start":0,"len":52,"pin":[10],"type":22}]}}})", false);
+  post(R"({"seg":[{"id":0,"frz":false,"col":[[255,255,255,0]]}]})");
+  mainLoop(5);
+  assert(BusManager::getBus(0)->getType() == TYPE_WS2812_RGB && lastFrame().size() == 52 * 3);
+  unsigned lit = 0;
+  for (const auto& t : FakeLeds::sent) {
+    std::copy(t.bytes.begin(), t.bytes.end(), chain.begin());
+    lit = std::max(lit, sumOf({t.pin, chain}));
+  }
+  printf("RGBW to RGB, whole chain      %4u\n", lit);
+  assert(lit <= LIMIT);
+  FakeLeds::sent.clear();
+  configure(CONFIG, false);
+  mainLoop();
+  transfers();
+  FakeLeds::sent.clear();
+}
+
 int main() {
   start();
   testOutputs();
@@ -442,6 +471,7 @@ int main() {
   testWebTaskInterruptsLoop();
   testLoopRunsWhileWebTaskWaits();
   testRequestedFrameIsShown();
+  testShorterStripType();
   puts("LED path tests passed");
   return 0;
 }
